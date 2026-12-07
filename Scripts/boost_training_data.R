@@ -43,11 +43,10 @@ oversample_minority <- function(feature_data, target_class, target_n){
   return(boosted_data)
 }
 
-overlap_minority <- function(raw_data, sample_rate, metadata_cols, target_class, overlap_percent) {
+overlap_minority <- function(raw_data, sample_rate, metadata_cols, target_class, window_setting, overlap_percent) {
   
   # Window parameters
-  window_length <- if (sample_rate > 1) 2 else 5
-  window_samples <- window_length * sample_rate
+  window_samples <- window_setting * sample_rate
   overlap_samples <- round(overlap_percent / 100 * window_samples)
   step <- window_samples - overlap_samples
   
@@ -83,7 +82,7 @@ overlap_minority <- function(raw_data, sample_rate, metadata_cols, target_class,
     res <- process_features_per_chunk(
       as.data.table(window),
       features_type = c("timeseries", "statistical"),
-      window_length = window_length,
+      window_length = window_setting,
       sample_rate = sample_rate,
       overlap_percent = overlap_percent,
       available_axes = available_axes
@@ -205,7 +204,6 @@ smote_minority <- function(training_data, smote_method = c("SMOTE_within", "SMOT
   
   # SMOTE_within:  synthesises inside each individual only (neighbours never cross IDs)
   # SMOTE_between: synthesises from the pooled samples of all individuals
-  smote_method <- match.arg(smote_method)
   
   cleaned <- clean_raw_data(training_data, metadata_cols)
   y   <- as.character(cleaned$y)
@@ -450,7 +448,7 @@ decomposition_minority <- function(raw_data, feature_data, target_class, target_
 
 
 # main wrapper ------------------------------------------------------------
-boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, target_class, target_count, method, Hz = NULL){
+boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, target_class, target_count, method, Hz = NULL, window_setting = 1){
   #' Function for boosting the minority representation in the training data... I hate this code, so ugly.
   #' Requires input of the raw data and the feature data fml...
   #' raw_data: dataframe of training feature data
@@ -462,7 +460,7 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
   #' path_to_features: In case these have already been generated, saves a lot of time. Ugly tho.
    
   # generate the feature data
-  res <- generate_features_master(raw_data, sample_rate = Hz, overlap_setting = 0, window_setting = 2)
+  res <- generate_features_master(raw_data, sample_rate = Hz, overlap_setting = 0, window_setting)
   feature_data <- res$features
   
   if (method == "Nothing"){ # Control 1
@@ -507,14 +505,14 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
     
   } else if (grepl("Overlap", method, fixed = TRUE)){
     overlap_percent <- as.numeric(gsub("Overlap", "", method))
-    synth_features <- overlap_minority(raw_data, sample_rate = Hz, metadata_cols, target_class, overlap_percent)
+    synth_features <- overlap_minority(raw_data, sample_rate = Hz, metadata_cols, target_class, window_setting, overlap_percent)
     
   } else if (method == "RandomNoise"){
     synth_features <- noise_minority(training_data = feature_data, metadata_cols, target_class, target_count)
     
   } else if (method == "Rotation") {
     synth_features <- rotation_minority(raw_data, feature_data, target_class, target_n = target_count, Hz, 
-                                        window_s = ifelse(Hz > 1, 2, 5),
+                                        window_s = window_setting,
                                         max_angle = 5) # how much it can rotate by... have made this conservative
     if (is.null(synth_features)) return (NULL)
     synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
@@ -522,7 +520,7 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
     
   } else if (method == "Rotation_Useless") {
       synth_features <- rotation_minority(raw_data, feature_data, target_class, target_n = target_count, Hz, 
-                                          window_s = ifelse(Hz > 1, 2, 5),
+                                          window_s = window_setting,
                                           max_angle = 0) # in this case, nothing
       if (is.null(synth_features)) return (NULL)
       synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
@@ -537,7 +535,7 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
     
     synth_features <- smote_minority(training_data = feature_data, 
                                      smote_method = "SMOTE_within", 
-                                     metadata_cols, target_class, target_count,
+                                     metadata_cols, target_class, target_n = target_count,
                                      k = 5)
     
   } else if (grepl(method, "SMOTE_between")){
@@ -559,7 +557,7 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
   } else if (method == "Decomposition"){
     synth_features <- decomposition_minority(raw_data, feature_data, 
                                              target_class, target_count,
-                                            Hz, window_s = ifelse(Hz > 1, 2, 5), 
+                                            Hz, window_s = window_setting, 
                                             trend_frac = 0.5, noise_frac = 0.1, amp_sd = 0.1)
     synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
   
@@ -567,7 +565,7 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
     synth_features <- DTW_minority(raw_data = raw_data, 
                                    feature_data = feature_data, 
                                    target_class, Hz, 
-                                   window_s = ifelse(Hz > 1, 2, 5), 
+                                   window_s = window_setting, 
                                    n_avg = 3) # 1 changes nothing 
     synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
                               

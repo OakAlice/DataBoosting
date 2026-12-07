@@ -36,32 +36,29 @@ my_theme <- function() {
     )
 }
 
-fave_colours <- c(
-  "firebrick3", "coral", "goldenrod2", "khaki2", 
-  "aquamarine3", "darkcyan", "turquoise2", "powderblue", "deepskyblue3", "slateblue2",
-  "plum", "lightpink1", "lavenderblush2")
 more_colours <- c(
-  "firebrick3", "tomato", "coral", "darkorange2", "sienna3", "tan2",
+  "firebrick3", "tomato", "coral", "darkorange2", "sienna3", "tan2", "rosybrown1",
   "goldenrod2", "lemonchiffon2", "khaki2", "gold1",
   "springgreen3", "darkseagreen4", "seagreen", "olivedrab4", "darkcyan", "aquamarine3", "palegreen3",
   "skyblue4", "deepskyblue3", "cornflowerblue", "powderblue", "royalblue4", "slateblue2", "lightslateblue", "lightcyan4",
   "purple4", "mediumpurple3", "mediumorchid", "plum", "orchid3", "thistle",
-  "deeppink3", "hotpink", "lightpink1", "rosybrown1",
+  "deeppink3", "hotpink", "lightpink1",
   "mistyrose3", "lavenderblush2", "seashell2"
 )
 
 methods_colours <- c(
+  "Baseline" = "grey4",
   "Nothing" = "darkslategrey",
-  "Weighted" = "slategrey",
-  "Oversample" = "firebrick3",
-  "Overlap50" = "coral", 
-  "Overlap90" = "goldenrod2", 
-  "RandomNoise" = "khaki2", 
-  "Rotation" = "aquamarine3", 
-  "SMOTE_within" = "darkcyan", 
-  "SMOTE_between" = "powderblue", 
-  "Decomposition" = "slateblue2", 
-  "DTW" = "plum"
+  "Weighted" = "firebrick3",
+  "Oversample" = "coral",
+  "Overlap50" = "goldenrod2", 
+  "Overlap90" = "khaki2", 
+  "RandomNoise" = "aquamarine3", 
+  "Rotation" = "darkcyan", 
+  "SMOTE_within" = "powderblue", 
+  "SMOTE_between" = "slateblue2", 
+  "Decomposition" = "plum", 
+  "DTW" = "darkslategrey"
   )
 
 # Functions -----------------------------------------------------------------
@@ -83,18 +80,18 @@ settings <- fread("Data/DatasetCharacteristics.csv")
 
 boost_methods <- c(# Controls
                    "Nothing",
-                   # "Weighted",
+                   "Weighted",
                    "Oversample",
                    # "Scramble",
                    # "Useless",
                    # "Rotation_Useless",
                    
                    # Methods
-                   # "Overlap50",
-                   # "Overlap90",
-                   # "RandomNoise",
-                   # "Rotation",
-                   "SMOTE_within",
+                   "Overlap50",
+                   "Overlap90",
+                   "RandomNoise",
+                   "Rotation",
+                   # "SMOTE_within",
                    "SMOTE_between"
                    #"DTW",
                    #"Decomposition"
@@ -109,5 +106,5 @@ target_col <- "Activity"
 type <- "multiclass"
 
 # cut_conditions <- c(0.01, 0.1, 0.5, 1, 5, 10, 25, 50, 75)
-cut_conditions <- c(1, 100, 1000) # c(1, 5, 10, 50, 100, 500, 1000, 5000) 
+cut_conditions <- c(1, 10, 100, 1000, 5000) # c(1, 5, 10, 50, 100, 500, 1000, 5000) 
 stratification <- "windows" # "IDs", "bouts", "random", "windows"

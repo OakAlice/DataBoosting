@@ -34,6 +34,7 @@ run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparamet
   #' boost_methods: Augmentation methods to trial
   #' cut_conditions: which percentages of the target class to retain
   #' stratification (random | IDs | bouts): by which variable to stratify the cut
+  #' target_volume: how much I want to augment it up to
   #' k: fold replications (must be 2 or more)
   #' metadata_cols: non-feature columns (passed explicitly rather than read from the global env)
    #' n_reps (int): number of subsampling replicates per fold
@@ -41,7 +42,7 @@ run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparamet
   # set up for the experiment 
   ID_groups <- make_ID_groups(features, k = k, seed = 42)
   grid <- expand.grid(subsample = cut_conditions, method = boost_methods, stringsAsFactors = FALSE)
-  out_dir <- file.path("Output", species, paste0("Majority_", stratification))
+  out_dir <- file.path("Output", species, "Majority_windows") # arbitary legacy name to change in future
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)  # otherwise the first fwrite fails
   
   all_metrics <- vector("list", nrow(grid))
@@ -144,4 +145,57 @@ run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparamet
     
   
   rbindlist(all_metrics, fill = TRUE)  # return everything (previously returned NULL)
+}
+
+
+run_benchmarking_trials<- function(species, features = dat$features, hyperparameters, metadata_cols, k = 3){
+  # this sucks that I didn't just do it in the other loop
+  # UGH anyways. Used the same seed so hopefully the same.
+  
+  # set up for the experiment 
+  ID_groups <- make_ID_groups(features, k = k, seed = 42)
+  out_dir <- file.path("Output", species)
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)  # otherwise the first fwrite fails
+  
+  fold_metrics <- vector("list", k)  # one slot per fold x replicate (was indexed by r only, so folds overwrote each other)
+  idx <- 0L
+  for (f in seq_len(k)){ # this is the k number of folds (reps) -> must be greater than 2
+    idx <- idx + 1
+    # held-out individuals for this fold
+    test_IDs <- ID_groups$ID[ID_groups$group == f]
+    test_features <- features %>% dplyr::filter(ID %in% test_IDs)
+    
+    # pulling out the training data
+    train <- features %>% dplyr::filter(!ID %in% test_IDs)
+    
+    output <- design_build_RF(data = train, weighted = TRUE, metadata_cols, hyperparameters)
+      
+    if (is.null(output)) next # just skip this whole thing if it didn't work (probably because no good columsn)
+    
+    metrics <- test_model(type = "multiclass", 
+                          output$RF_model,
+                          test_data = test_features,
+                          metadata_cols)
+      
+    lv <- sort(unique(as.character(c(train$Activity, test_features$Activity))))
+      
+    prev <- prev_tbl(train, "train_prev", lv) %>%
+        left_join(prev_tbl(test_features, "test_prev", lv), by = "class")
+      
+    fold_metrics[[idx]] <- metrics$metrics %>%
+      mutate(class = as.character(Behaviour)) %>%
+      left_join(prev, by = "class") %>%
+      mutate(prop    = "Baseline",
+             Species = species,
+             Activity = "Baseline",
+             fold    = f,
+             replicate = NA,
+             method  = "Baseline")
+    }
+  
+ results <- rbindlist(fold_metrics, fill = TRUE)  # return everything (previously returned NULL)
+ fwrite(results, file.path(out_dir, "Baseline_performance.csv"))
+
+ return(NULL)
+  
 }

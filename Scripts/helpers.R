@@ -1,47 +1,5 @@
 # Helper functions that dont otherwise fit into a different file ----------
 
-# make_ID_groups <- function(feature_data, target_col = "Activity", k = 3,
-#                            priority_classes = NULL, max_tries = 200) {
-#   
-#   # if any of the splits dont contain the validation class, my method dies. Ensure it always has
-#   
-#   dt <- as.data.frame(feature_data)
-#   dt <- dt[dt$ID != "Synth", ] # synthetics never go in validation set
-#   unique_IDs <- unique(dt$ID)
-#   
-#   # classes that must appear in every validation fold
-#   must_have <- if (is.null(priority_classes)) unique(dt[[target_col]]) else priority_classes
-#   
-#   # which IDs contain each class
-#   ids_by_class <- lapply(must_have, function(cls) unique(dt$ID[dt[[target_col]] == cls]))
-#   names(ids_by_class) <- must_have
-#   
-#   # a class held by fewer than k IDs can't be in every fold
-#   scarce <- names(ids_by_class)[lengths(ids_by_class) < k]
-#   if (length(scarce) > 0) {
-#     warning("Fewer than ", k, " IDs contain: ", paste(scarce, collapse = ", "),
-#             ". Some folds will lack them.")
-#   }
-#   
-#   # code courtesy of claude
-#   group <- setNames(rep(NA_integer_, length(unique_IDs)), unique_IDs)
-#   for (cls in names(sort(lengths(ids_by_class)))) {
-#     ids <- sample(ids_by_class[[cls]])
-#     unassigned <- ids[is.na(group[ids])]
-#     already    <- table(factor(group[ids], levels = 1:k))     # balance with what's already placed
-#     for (id in unassigned) {
-#       f <- which.min(already)
-#       group[id] <- f
-#       already[f] <- already[f] + 1
-#     }
-#   }
-#   
-#   left <- names(group)[is.na(group)]
-#   if (length(left) > 0) group[left] <- sample(rep(1:k, length.out = length(left)))
-#   
-#   data.frame(ID = names(group), group = as.integer(group), row.names = NULL)
-# }
-
 make_ID_groups <- function(features, k, id_col = "ID", seed = NULL) {
   if (!is.null(seed)) set.seed(seed)
   ids <- unique(features[[id_col]])
@@ -175,3 +133,57 @@ prepare_species_data <- function(species, Hz) {
   list(raw = raw_data, features = feature_data, key = key)
 }
 
+
+
+plotTraceExamples <- function(behaviours, data, individuals, n_samples, n_col) {
+  
+  data <- data %>% dplyr::filter(ID %in% sample(unique(data$ID), individuals))
+  
+  # Create plots for each behavior (with error catching)
+  plots <- purrr::map(behaviours, function(behaviour) {
+    tryCatch(
+      {
+        plot_behaviour(behaviour, n_samples, data)
+      },
+      error = function(e) {
+        message("Skipping plot for ", behaviour, ": ", e$message)
+        NULL  # Return NULL to indicate skipping
+      }
+    )
+  })
+  
+  # Remove NULL plots (for behaviors with no data)
+  plots <- purrr::compact(plots)
+  
+  # Combine plots into a single grid
+  grid_plot <- cowplot::plot_grid(plotlist = plots, ncol = n_col)
+  
+  return(grid_plot = grid_plot)
+}
+
+# Function to create the plot for each behavior
+plot_behaviour <- function(behaviour, n_samples, data) {
+  df <- data %>%
+    dplyr::filter(Activity == behaviour) %>%
+    group_by(ID, Activity) %>%
+    slice(1:n_samples) %>%
+    mutate(relative_time = row_number())
+  
+  # Check if the filtered dataframe is empty
+  if (nrow(df) == 0) {
+    stop("No data available for behaviour: ", behaviour)
+  }
+  
+  ggplot(df, aes(x = relative_time)) +
+    geom_line(aes(y = X, color = "X"), show.legend = FALSE) +
+    geom_line(aes(y = Y, color = "Y"), show.legend = FALSE) +
+    geom_line(aes(y = Z, color = "Z"), show.legend = FALSE) +
+    labs(title = paste(behaviour),
+         x = NULL, y = NULL) +
+    scale_color_manual(values = c(X = "salmon", Y = "turquoise", Z = "darkblue"), guide = "none") +
+    facet_wrap(~ ID, nrow = 1, scales = "free_x") +
+    theme_minimal() +
+    theme(panel.grid = element_blank(),
+          axis.text.x = element_blank(),
+          axis.text.y = element_blank())
+}
