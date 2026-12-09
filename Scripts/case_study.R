@@ -38,7 +38,7 @@ if (!file.exists(file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
 } else {
   unlab_feature_data <- fread(file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
 }
-unlab_feature_data <- unlab_feature_data %>% dplyr::filter(ID %in% chosen_ID)
+# unlab_feature_data <- unlab_feature_data %>% dplyr::filter(ID %in% chosen_ID)
 
 # Explore the minority class ----------------------------------------------
 class_counts <- feature_data %>% dplyr::count(ID, Activity)
@@ -57,7 +57,7 @@ target_count <- feature_data %>% dplyr::filter(Activity %in% minority_class) %>%
 # 1. All the walking data
 all_data <- feature_data
 
-# 2. Subsample to make it even rarer (going to quarter it)
+# 2. Subsample to make it rare (going to quarter it)
 walking_subsampled <- feature_data %>% dplyr::filter(Activity == minority_class) %>% 
   group_by(ID) %>% arrange(Time) %>% slice_head(prop = 0.10) %>% # chose chronologicval not random to mimic just seeing it less frequently
   ungroup()
@@ -101,11 +101,12 @@ SMOTE_data <- SMOTE_data$boosted_data
 # make a dictionary
 data_dict <- list("Original" = all_data,
                   "Nothing" = subsampled_data,
-                  "Overlap" = overlap_data,
-                  "SMOTE_between" = SMOTE_data)
+                  "Overlap" = overlap_data#,
+                  #"SMOTE_between" = SMOTE_data
+                  )
 
 # Build models from each of them ------------------------------------------
-for (method in c("Original", "Nothing", "Overlap", "SMOTE_between")){
+for (method in c("Original", "Nothing", "Overlap" )){ #}, "SMOTE_between")){
   print(method)
   
   # extract
@@ -131,6 +132,7 @@ for (method in c("Original", "Nothing", "Overlap", "SMOTE_between")){
 
 
 # Compare the results -----------------------------------------------------
+
 # Make behavioural budgets with the three methods
 prediction_files <- list.files(paste0("CaseStudy/", species), pattern = "_predictions.csv", full.names = TRUE, recursive = TRUE)
 predictions <- lapply(prediction_files, function(x){
@@ -142,13 +144,10 @@ predictions <- bind_rows(predictions) %>%
   select(-Date)
 
 
-predictions <- predictions %>% filter(ID == "Snowshoe")
-
-
 # define the colours specially so the non targets are desaturated
 more_colours <- c(
-  "firebrick3", "tomato", "coral", "darkorange2", "goldenrod3", "sienna3", 
-  "tan2", "rosybrown1", "lightpink1", "mistyrose3", "thistle", "lavender",
+  "firebrick3", "sienna3", "tomato", "coral", "darkorange2", "tan2", "goldenrod3", "yellow", 
+   "rosybrown1", "lightpink1", "mistyrose3", "thistle", "lavender",
   "cornflowerblue")
 class_levels <- sort(unique(predictions$predicted_classes)) 
 named_cols <- setNames(more_colours[seq_along(class_levels)], class_levels)
@@ -160,19 +159,26 @@ make_cols <- function(all_cols, minority_class, amount = 0.7, lighten = 0.3) {
 }
 cols <- make_cols(named_cols, minority_class)
 
-# make the plots
+# make the plots averaged over days and IDs
 budget <- bind_rows(predictions) %>%
-  mutate(bins = floor_date(Time, "30 minutes")) %>%
-  dplyr::count(method, ID, bins, predicted_classes) %>%
-  group_by(method, ID, bins) %>%
+  mutate(
+    date = as.Date(Time),
+    tod  = format(floor_date(Time, "30 minutes"), "%H:%M")
+  ) %>%
+  dplyr::count(method, ID, date, tod, predicted_classes) %>%
+  complete(nesting(method, ID, date, tod), predicted_classes, fill = list(n = 0)) %>%
+  group_by(method, ID, date, tod) %>%
   mutate(prop = n / sum(n)) %>%
-  ungroup()
+  group_by(method, tod, predicted_classes) %>%
+  summarise(prop = mean(prop), .groups = "drop") %>%
+  mutate(tod = as.POSIXct(tod, format = "%H:%M", tz = "UTC"))
 
-ggplot(budget, aes(x = bins, y = prop, fill = predicted_classes)) + 
-  geom_col(position = "stack") +
-  scale_fill_manual(values = cols) + 
-  labs(x = NULL, y = "Proportion", fill = "Activity") +
-  my_theme() + 
+ggplot(budget, aes(x = tod, y = prop, fill = predicted_classes)) +
+  geom_col(position = "stack", width = 30 * 60) +
+  scale_fill_manual(values = cols) +
+  scale_x_datetime(date_labels = "%H:%M", date_breaks = "3 hours") +
+  labs(x = "Time of day", y = "Mean proportion", fill = "Activity") +
+  my_theme() +
   facet_wrap(~method)
 
 
@@ -191,6 +197,26 @@ ggplot(walking_budget, aes(x = bins, y = n, fill = method)) +
 
 
 
+
+class_counts <- rbindlist(lapply(names(data_dict), function(method) {
+  data_dict[[method]] %>%
+    dplyr::count(Activity) %>%
+    mutate(Method = method)
+}))
+
+ggplot(class_counts, aes(x = Activity, y = n, fill = Method)) +
+  geom_col(position = "dodge") +
+  theme_bw()
+
+for (method in names(data_dict)) {
+  
+  data <- data_dict[[method]]
+  
+  cat("\n", method, "\n")
+  print(table(data$Activity, useNA = "always"))
+  print(levels(data$Activity))
+  print(unique(data$Activity))
+}
 
 
 

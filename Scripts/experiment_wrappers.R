@@ -23,24 +23,23 @@ find_optimal_hyperparameters <- function(species, settings, dat){
   return(hpo)
 }
 
-run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparameters, metadata_cols, boost_methods, cut_conditions, stratification, k, n_reps = 10){
+run_subsampling_trials <- function(species, sample_rate, raw_data, hyperparameters, metadata_cols, boost_methods, cut_conditions, k, n_reps = 10){
   #' Wrapper function for trials downsampling and then augmenting the majority class
-  #' 
   #' species: key name
-  #' Hz (int): Sampling frequency
+  #' sample_rate (int): Sampling frequency
   #' raw_data: raw data
-  #' features: precomputed features
   #' hyperparamters: settings for the model
   #' boost_methods: Augmentation methods to trial
   #' cut_conditions: which percentages of the target class to retain
-  #' stratification (random | IDs | bouts): by which variable to stratify the cut
-  #' target_volume: how much I want to augment it up to
   #' k: fold replications (must be 2 or more)
   #' metadata_cols: non-feature columns (passed explicitly rather than read from the global env)
-   #' n_reps (int): number of subsampling replicates per fold
+  #' n_reps (int): number of subsampling replicates per fold
+  
+  # cheeky generate features here so I can use it t determine the number of samples
+  feats <- generate_features_master(raw_data, sample_rate, overlap_setting = 0, window_setting =1)
   
   # set up for the experiment 
-  ID_groups <- make_ID_groups(features, k = k, seed = 42)
+  ID_groups <- make_ID_groups(raw_data, k = k, seed = 42)
   grid <- expand.grid(subsample = cut_conditions, method = boost_methods, stringsAsFactors = FALSE)
   out_dir <- file.path("Output", species, "Majority_windows") # arbitary legacy name to change in future
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)  # otherwise the first fwrite fails
@@ -56,13 +55,13 @@ run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparamet
       next
     }
     
-    beh_metrics <- vector("list", length(unique(features$Activity)))
-    names(beh_metrics) <- unique(features$Activity)
-    for (behaviour in unique(features$Activity)){
+    beh_metrics <- vector("list", length(unique(raw_data$Activity)))
+    names(beh_metrics) <- unique(raw_data$Activity)
+    for (behaviour in unique(raw_data$Activity)){
       message(behaviour)
       
       target_class <- behaviour # set this to be the target for the round
-      if (grid$subsample[j] > nrow(features[features$Activity == behaviour])){
+      if (grid$subsample[j] * sample_rate > nrow(raw_data[raw_data$Activity == behaviour])){
         next # if there aren't enough samples, just skip it
       }
         
@@ -71,35 +70,28 @@ run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparamet
       for (f in seq_len(k)){ # this is the k number of folds (reps) -> must be greater than 2
         # held-out individuals for this fold (will not be augmented)
         test_IDs <- ID_groups$ID[ID_groups$group == f]
-        test_features <- features %>% dplyr::filter(ID %in% test_IDs)
-        
-        # pulling out the training data
-        train <- features %>% dplyr::filter(!ID %in% test_IDs)
+        test_features <- feats %>% dplyr::filter(ID %in% test_IDs)
+        # and the training ones
+        train_raw <- raw_data %>% dplyr::filter(!ID %in% test_IDs)
       
-        # what I will be augmenting up to (recopvery of full daatset)
-        target_count <- nrow(train[train$Activity == target_class]) # this is how mnay to augment up to
+        # what I will be augmenting up to (recopvery to same level as full daatset) 
+        # TODO: Fix how this is calculatyed
+        target_count <- feats %>% dplyr::filter(!ID %in% test_IDs) %>% dplyr::filter(Activity == target_class) %>% nrow()
         
         # subsampling it multiple times
         for (r in seq_len(n_reps)){
           message("rep: ", r)
           idx <- idx + 1L
-          selected_features <- subset_target_data(stratification, train, test_IDs, cut = grid$subsample[j], target_class)
-          # and then match it to the right raw data... (this is messy but I need for some methods)
-          selected_raw <- raw_data[win_id %in% unique(selected_features$win_id)]
           
-          if (nrow(selected_features[selected_features$Activity == target_class])<10 & grid$method[j] == "SMOTE"){
-            message("Too few samples for smote")
-            all_metrics[[j]] <- NULL # have to skip it
-            next
-          }
+          selected_raw <- subset_target_data(train = train_raw, cut = grid$subsample[j], target_class)
           
           # and now boost the sampled training data if it can be done
           boosted <- boost_training_data(
             raw_data = selected_raw,
-            feature_data = selected_features,
+            features = feats %>% dplyr::filter(!ID %in% test_IDs), # just stop me from having to regerate them
             metadata_cols, target_class, target_count,
             method = grid$method[j],
-            Hz
+            sample_rate
           )
           
           output <- design_build_RF(data = boosted$boosted_data, 
@@ -113,15 +105,10 @@ run_subsampling_trials <- function(species, Hz, raw_data, features, hyperparamet
                                 test_data = test_features,
                                 metadata_cols)
           
-          lv <- sort(unique(as.character(c(selected_features$Activity, boosted$boosted_data$Activity, test_features$Activity))))
-          
-          prev <- prev_tbl(selected_features, "train_prev", lv) %>%
-            left_join(prev_tbl(boosted$boosted_data, "boost_prev", lv), by = "class") %>%
-            left_join(prev_tbl(test_features, "test_prev", lv), by = "class")
+          lv <- sort(unique(as.character(c(boosted$boosted_data$Activity, test_features$Activity))))
           
           fold_metrics[[idx]] <- metrics$metrics %>%
             mutate(class = as.character(Behaviour)) %>%
-            left_join(prev, by = "class") %>%
             mutate(prop    = grid$subsample[j],
                    Species = species,
                    Activity = behaviour,

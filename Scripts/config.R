@@ -91,14 +91,12 @@ boost_methods <- c(# Controls
                    "Overlap90",
                    "RandomNoise",
                    "Rotation",
-                   # "SMOTE_within",
-                   "SMOTE_between"
+                   "SMOTE"
                    #"DTW",
                    #"Decomposition"
 )
 
-all_species <- settings$Species
-all_species <- setdiff(all_species, "Vehkaoja_Dog") # exclude for now due to different time
+all_species <- c("Clemente_Impala", "Gaschk_Quoll", "Galea_Cat", "Sparkes_Koala")
 
 available_axes <- c("X", "Y", "Z")
 metadata_cols <- c("Activity", "ID", "Time", "win_id")

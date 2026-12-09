@@ -4,29 +4,29 @@
 # this needs to be mroe clearly thought out.
 # Probably filled with bugs and errors
 
-clean_raw_data <- function(training_data, metadata_cols) {
+clean_raw_data <- function(raw_data, metadata_cols) {
   
   # for cleaning the raw training data
-  clean_cols <- removeBadFeatures(training_data, var_threshold = 0.3, corr_threshold = 0.9)
+  clean_cols <- removeBadFeatures(raw_data, var_threshold = 0.3, corr_threshold = 0.9)
   
   if (is.null(clean_cols) || length(clean_cols) == 0) return(NULL) # skip out of this fast
   
-  training_data <- training_data %>%
+  clean_raw <- raw_data %>%
     select(all_of(clean_cols), any_of(metadata_cols)) %>%
     na.omit()
   
   feat_cols <- setdiff(clean_cols, c(metadata_cols))
-  X <- as.matrix(training_data[, ..feat_cols, drop = FALSE])
-  y <- training_data$Activity
+  X <- as.matrix(clean_raw[, ..feat_cols, drop = FALSE])
+  y <- clean_raw$Activity
   
-  return(list(training_data = training_data, feat_cols = clean_cols, y = y, X = X))
+  return(list(clean_raw = clean_raw, feat_cols = clean_cols, y = y, X = X))
 }
 
 oversample_minority <- function(feature_data, target_class, target_n){
   # literally just duplicate rows from the target class
   # chose to sample it up to the mean (probably roughly half of what the majority class had)
   
-  boosted_data <- feature_data %>%
+  target_oversamples <- feature_data %>%
     group_by(across(all_of("Activity"))) %>%
     group_modify(~ {
       cls       <- .y[["Activity"]]
@@ -39,18 +39,18 @@ oversample_minority <- function(feature_data, target_class, target_n){
       }
     }) %>%
     ungroup()
+  target_oversamples$ID <- "Synth"
   
-  return(boosted_data)
+  return(target_oversamples)
 }
 
 overlap_minority <- function(raw_data, sample_rate, metadata_cols, target_class, window_setting, overlap_percent) {
-  
-  # Window parameters
+
   window_samples <- window_setting * sample_rate
   overlap_samples <- round(overlap_percent / 100 * window_samples)
   step <- window_samples - overlap_samples
   
-  # Find contiguous ID blocks
+  # Find contiguous blocks
   runs <- rle(as.character(raw_data$ID))
   ends <- cumsum(runs$lengths)
   starts <- ends - runs$lengths + 1
@@ -78,8 +78,7 @@ overlap_minority <- function(raw_data, sample_rate, metadata_cols, target_class,
   
   # Generate features
   features <- lapply(raw_windows, function(window) {
-    
-    res <- process_features_per_chunk(
+    process_features_per_chunk(
       as.data.table(window),
       features_type = c("timeseries", "statistical"),
       window_length = window_setting,
@@ -87,17 +86,17 @@ overlap_minority <- function(raw_data, sample_rate, metadata_cols, target_class,
       overlap_percent = overlap_percent,
       available_axes = available_axes
     )
-    res$features
   })
+  features <- bind_rows(features)
+  features$ID <- "Synth"
   
-  bind_rows(features)
+  return(features)
 }
 
-noise_minority <- function(training_data, metadata_cols, target_class, target_n, sigma_frac = 0.1) {
+noise_minority <- function(original_features, metadata_cols, target_class, target_n, sigma_frac = 0.1) {
   # random noise injection
   
-  cleaned <- clean_raw_data(training_data, metadata_cols)
-  training_data <- cleaned$training_data
+  cleaned <- clean_raw_data(original_features, metadata_cols)
   y <- cleaned$y
   X <- cleaned$X
   
@@ -121,11 +120,12 @@ noise_minority <- function(training_data, metadata_cols, target_class, target_n,
     out
   })
   
-  boosted_data <- bind_rows(synth_list)
-  return (boosted_data)
+  synth_features <- bind_rows(synth_list)
+  synth_features$ID <- "Synth"
+  return (synth_features)
 }
 
-rotation_minority <- function(raw_data, feature_data, target_class, target_n,
+rotation_minority <- function(raw_data, target_class, target_n,
                               Hz, window_s, max_angle = 15, rot_axis = NULL,
                               axis_cols = c("X", "Y", "Z")) {
   # rotate real raw windows by small random angles, then compute features
@@ -192,18 +192,12 @@ rotation_minority <- function(raw_data, feature_data, target_class, target_n,
   synth_raw <- bind_rows(synth_raw_list)
   if (nrow(synth_raw) == 0) return(NULL)
   
-  res <- generate_features_master(data = synth_raw, sample_rate = Hz, overlap_setting = 0, window_setting  = window_s)
-  synth_features <- res$features
-  
+  synth_features <- generate_features_master(data = synth_raw, sample_rate = Hz, overlap_setting = 0, window_setting  = window_s)
   synth_features$ID <- "Synth"
   return(synth_features)
 }
 
-smote_minority <- function(training_data, smote_method = c("SMOTE_within", "SMOTE_between"),
-                           metadata_cols, target_class, target_n, k = 5) {
-  
-  # SMOTE_within:  synthesises inside each individual only (neighbours never cross IDs)
-  # SMOTE_between: synthesises from the pooled samples of all individuals
+smote_minority <- function(training_data, metadata_cols, target_class, target_n, k = 5) {
   
   cleaned <- clean_raw_data(training_data, metadata_cols)
   y   <- as.character(cleaned$y)
@@ -248,44 +242,7 @@ smote_minority <- function(training_data, smote_method = c("SMOTE_within", "SMOT
             ", target_n = ", target_n, ", adding = ", max(n_needed, 0))
     if (n_needed <= 0) return(NULL)
     
-    if (smote_method == "SMOTE_between") {
-      return(gen_synth(cls_idx, cls, n_needed, k))
-    }
-    
-    # SMOTE_within: split n_needed across individuals in proportion to their sample count
-    id_counts <- table(ids[cls_idx])
-    id_counts <- id_counts[id_counts >= 2]   # need >= 2 samples to interpolate
-    if (length(id_counts) == 0) {
-      message("  no individual has >= 2 samples of ", cls, ", skipping")
-      return(NULL)
-    }
-    
-    raw   <- n_needed * id_counts / sum(id_counts)
-    quota <- floor(raw)
-    left  <- n_needed - sum(quota)
-    if (left > 0) {
-      bump <- order(raw - quota, decreasing = TRUE)[seq_len(left)]
-      quota[bump] <- quota[bump] + 1
-    }
-    
-    res <- lapply(names(id_counts), function(id) {
-      gen_synth(cls_idx[ids[cls_idx] == id], cls, quota[[id]], k)
-    })
-    s <- data.table::rbindlist(res)
-    if (nrow(s) == 0) return(NULL)
-    
-    # top up any shortfall (failed IDs) from the eligible individuals
-    short <- n_needed - nrow(s)
-    if (short > 0) {
-      message("  within-ID gave ", nrow(s), "/", n_needed, " for ", cls, ", topping up")
-      pick <- sample(names(id_counts), short, replace = TRUE, prob = as.numeric(id_counts))
-      extra <- lapply(unique(pick), function(id) {
-        gen_synth(cls_idx[ids[cls_idx] == id], cls, sum(pick == id), k)
-      })
-      s <- data.table::rbindlist(c(list(s), extra))
-    }
-    if (nrow(s) > n_needed) s <- s[sample(nrow(s), n_needed), ]
-    as.data.frame(s)
+    return(gen_synth(cls_idx, cls, n_needed, k))
   })
   
   synth_data <- data.table::rbindlist(out)
@@ -296,159 +253,9 @@ smote_minority <- function(training_data, smote_method = c("SMOTE_within", "SMOT
     mutate(ID = "Synth", Time = NA)
 }
       
-      
-DTW_minority <- function(raw_data, feature_data, target_class, Hz, window_s, n_avg = 3) {
   
-  axis_cols <- c("X", "Y", "Z") # hardcoded because I am a sloppy ugly coder. also a chud.
-  
-  win_len  <- window_s * Hz
-  target_n <- round(mean(table(feature_data[["Activity"]])))
-  
-  synth_raw_list <- lapply(target_class, function(cls) {
-    
-    have     <- sum(feature_data[["Activity"]] == cls)
-    n_needed <- target_n - have
-    
-    # class already at or above the mean: add extra_prop of its current count instead
-    if (n_needed <= 0){ 
-      n_needed <- ceiling(0.2 * have) # this is hardcoded
-      message("I'm arbitrarily adding 20% here because the mean condition is already met")
-    }
-    
-    message("class ", cls, ": have = ", have, ", target_n = ", target_n, ", adding = ", n_needed)
-    if (n_needed <= 0) return(NULL)   # only when the class has 0 windows
-    
-    # non-overlapping raw windows of this class, within contiguous runs per ID
-    cls_windows <- raw_data %>%
-      mutate(.row = row_number()) %>%
-      dplyr::filter(.data[["Activity"]] == cls) %>%
-      group_by(ID, run = cumsum(c(1, diff(.row)) != 1)) %>%
-      group_map(~ {
-        m   <- as.matrix(.x[, axis_cols])
-        n_w <- nrow(m) %/% win_len
-        lapply(seq_len(n_w), function(i) m[((i - 1) * win_len + 1):(i * win_len), , drop = FALSE])
-      }) %>%
-      unlist(recursive = FALSE)
-    
-    if (length(cls_windows) == 0) return(NULL)
-    k <- min(n_avg, length(cls_windows))
-    
-    lapply(seq_len(n_needed), function(i) {
-      pick <- cls_windows[sample.int(length(cls_windows), k)]
-      axes <- lapply(seq_along(axis_cols), function(a) {
-        dtwclust::DBA(lapply(pick, function(m) m[, a]),
-                      centroid = pick[[1]][, a], trace = FALSE )#,
-                      #window.size = XXXXXX) # NOTE I need to actually tune this wtf
-      })
-      m <- do.call(cbind, axes)
-      colnames(m) <- axis_cols
-      
-      out <- as.data.frame(m)
-      out$ID   <- paste0("Synth_", cls, "_", i)   # unique per window so none get merged
-      out$Time <- "NA"
-      out[["Activity"]] <- cls
-      out
-    }) %>% bind_rows()
-  })
-  
-  synth_raw <- bind_rows(synth_raw_list)
-  if (nrow(synth_raw) == 0) return(feature_data)
-  
-  res <- generate_features_master(data = synth_raw,
-                                             sample_rate = Hz,
-                                             overlap_setting = 0,
-                                             window_setting  = window_s)
-  synth_features <- res$features
-  synth_features$ID <- "Synth" # so they dont get mixed in with the real data
-
-  return(synth_features)
-}
-
-decomposition_minority <- function(raw_data, feature_data, target_class, target_n,
-                                   Hz, window_s, trend_frac = 0.5, noise_frac = 0.1,
-                                   amp_sd = 0.1, axis_cols = c("X", "Y", "Z")) {
-  # decompose raw windows into trend / oscillation / residual, mix components
-  # across different windows, recombine, then compute features
-  win_len  <- window_s * Hz
-  
-  odd <- function(k) { k <- max(3, round(k)); if (k %% 2 == 0) k + 1 else k }
-  k_trend <- odd(trend_frac * win_len)
-  k_noise <- odd(noise_frac * win_len)
-  
-  # centred moving average with edge replication
-  ma <- function(x, k) {
-    h <- (k - 1) / 2; n <- length(x)
-    y <- as.numeric(stats::filter(c(rep(x[1], h), x, rep(x[n], h)), rep(1 / k, k), sides = 2))
-    y[(h + 1):(h + n)]
-  }
-  decomp <- function(m) {              # m: win_len x axes matrix
-    trend <- apply(m, 2, ma, k = k_trend)
-    det   <- m - trend
-    seas  <- apply(det, 2, ma, k = k_noise)
-    list(trend = trend, seas = seas, resid = det - seas)
-  }
-  
-  synth_raw_list <- lapply(intersect(target_class, unique(raw_data[["Activity"]])), function(cls) {
-    
-    have     <- sum(feature_data[["Activity"]] == cls)
-    n_needed <- target_n - have
-    
-    # class already at or above the mean: add extra_prop of its current count instead
-    if (n_needed <= 0){ 
-      n_needed <- ceiling(0.2 * have) # this is hardcoded
-      message("I'm arbitrarily adding 20% here because the mean condition is already met")
-    }
-    
-    message("class ", cls, ": have = ", have, ", target_n = ", target_n, ", adding = ", n_needed)
-    if (n_needed <= 0) return(NULL)   # only when the class has 0 windows
-    
-    # non-overlapping raw windows of this class, within contiguous runs per ID
-    cls_windows <- raw_data %>%
-      mutate(.row = row_number()) %>%
-      dplyr::filter(.data[["Activity"]] == cls) %>%
-      group_by(ID, run = cumsum(c(1, diff(.row)) != 1)) %>%
-      group_map(~ {
-        m   <- as.matrix(.x[, axis_cols])
-        n_w <- nrow(m) %/% win_len
-        lapply(seq_len(n_w), function(i) m[((i - 1) * win_len + 1):(i * win_len), , drop = FALSE])
-      }) %>%
-      unlist(recursive = FALSE)
-    
-    if (length(cls_windows) < 2) return(NULL)
-    parts <- lapply(cls_windows, decomp)
-    
-    lapply(seq_len(n_needed), function(i) {
-      # trend, oscillation and residual each from a different random window
-      idx <- sample.int(length(parts), 3, replace = length(parts) < 3)
-      
-      m <- parts[[idx[1]]]$trend +
-        parts[[idx[2]]]$seas  * rnorm(1, 1, amp_sd) +
-        parts[[idx[3]]]$resid * rnorm(1, 1, amp_sd)
-      colnames(m) <- axis_cols
-      
-      out <- as.data.frame(m)
-      out$ID   <- paste0("Synth_", cls, "_", i)   # unique per window so none get merged
-      out$Time <- "NA"
-      out[["Activity"]] <- cls
-      out
-    }) %>% bind_rows()
-  })
-  
-  synth_raw <- bind_rows(synth_raw_list)
-  if (nrow(synth_raw) == 0) return(NULL)
-  
-  res <- generate_features_master(data = synth_raw,
-                                             sample_rate = Hz,
-                                             overlap_setting = 0,
-                                             window_setting  = window_s)
-  synth_features <- res$features
-  synth_features$ID <- "Synth"
-  return(synth_features)
-}
-
-
 # main wrapper ------------------------------------------------------------
-boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, target_class, target_count, method, Hz = NULL, window_setting = 1){
+boost_training_data <- function(raw_data, features, metadata_cols, target_class, target_count, method, Hz, window_setting = 1){
   #' Function for boosting the minority representation in the training data... I hate this code, so ugly.
   #' Requires input of the raw data and the feature data fml...
   #' raw_data: dataframe of training feature data
@@ -460,125 +267,44 @@ boost_training_data <- function(raw_data, feature_data = NULL, metadata_cols, ta
   #' path_to_features: In case these have already been generated, saves a lot of time. Ugly tho.
    
   # generate the feature data
-  res <- generate_features_master(raw_data, sample_rate = Hz, overlap_setting = 0, window_setting)
-  feature_data <- res$features
+  feature_data <- features
   
-  if (method == "Nothing"){ # Control 1
-    # just give this back to us
-    synth_features <- feature_data
-    
-  } else if (method == "Weighted"){ # Control 2
-      # just give this back to us
-      synth_features <- feature_data
+  if (method %in% c("Nothing", "Weighted")){
+    # just give this back to us for now
+    boosted_data <- feature_data
+    synth_features = NA
   
-  } else if (method == "Useless"){ # Control 3
-    
-    cleaned <- clean_raw_data(feature_data, metadata_cols)
-    training_data <- cleaned$training_data
-    y <- cleaned$y
-    X <- cleaned$X
-    
-    synth_list <- lapply(intersect(target_class, unique(y)), function(cls) {
-      X_min    <- X[y == cls, , drop = FALSE]
-      n_needed <- target_count - nrow(X_min)
-      if (n_needed <= 0) return(NULL)
-      
-      base <- X_min[sample.int(nrow(X_min), n_needed, replace = TRUE), , drop = FALSE]
-      
-      sds <- if (nrow(X_min) > 1) apply(X_min, 2, sd) else rep(0, ncol(X_min))
-      sds[is.na(sds)] <- 0
-      
-      noise <- sweep(matrix(rnorm(length(base)), nrow = nrow(base)),
-                     2, sds * 0.001, "*")
-      
-      out <- as.data.frame(base + noise)
-      out[["Activity"]] <- cls
-      out$ID   <- "Synth"
-      out$Time <- NA
-      out
-    })
-    
-    synth_features <- bind_rows(synth_list)
-    
-  } else if (method %in% c("Oversample", "Scramble")){ # Control 4
+  } else if (method %in% c("Oversample", "Scramble")){
     synth_features <- oversample_minority(feature_data, target_class, target_count)
+    boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
   } else if (grepl("Overlap", method, fixed = TRUE)){
     overlap_percent <- as.numeric(gsub("Overlap", "", method))
-    synth_features <- overlap_minority(raw_data, sample_rate = Hz, metadata_cols, target_class, window_setting, overlap_percent)
+    synth_features <- overlap_minority(raw_data, Hz, metadata_cols, target_class, window_setting, overlap_percent)
+    boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
   } else if (method == "RandomNoise"){
-    synth_features <- noise_minority(training_data = feature_data, metadata_cols, target_class, target_count)
+    synth_features <- noise_minority(original_features = feature_data, metadata_cols, target_class, target_count)
+    boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
   } else if (method == "Rotation") {
-    synth_features <- rotation_minority(raw_data, feature_data, target_class, target_n = target_count, Hz, 
-                                        window_s = window_setting,
+    synth_features <- rotation_minority(raw_data, target_class, target_count, Hz, window_setting,
                                         max_angle = 5) # how much it can rotate by... have made this conservative
-    if (is.null(synth_features)) return (NULL)
-    synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
+    boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
-    
-  } else if (method == "Rotation_Useless") {
-      synth_features <- rotation_minority(raw_data, feature_data, target_class, target_n = target_count, Hz, 
-                                          window_s = window_setting,
-                                          max_angle = 0) # in this case, nothing
-      if (is.null(synth_features)) return (NULL)
-      synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
-    
-  } else if (grepl(method, "SMOTE_within")){
-    
-    if (nrow(feature_data[feature_data$Activity == target_class])<10){
-      message("Too few samples for smote")
-      return(NULL) # exit out if this can't be done # this is definitely going to error downstream UGH
-      # TODO: Fix this
-    }
-    
-    synth_features <- smote_minority(training_data = feature_data, 
-                                     smote_method = "SMOTE_within", 
-                                     metadata_cols, target_class, target_n = target_count,
-                                     k = 5)
-    
-  } else if (grepl(method, "SMOTE_between")){
+  } else if (method =="SMOTE"){
       
       if (nrow(feature_data[feature_data$Activity == target_class])<10){
         message("Too few samples for smote")
         return(NULL) # exit out if this can't be done # this is definitely going to error downstream UGH
-        # TODO: Fix this
       }
       
       synth_features <- smote_minority(training_data = feature_data, 
-                                       smote_method = "SMOTE_between", 
+                                       smote_method = "SMOTE", 
                                        metadata_cols, target_class, target_count,
                                        k = 5)
-    
-  } else if (method == "ADSYN") {
-    synth_features <- smote_minority(feature_data, smote_method = "ADSYN", metadata_cols, target_class, target_count)
-  
-  } else if (method == "Decomposition"){
-    synth_features <- decomposition_minority(raw_data, feature_data, 
-                                             target_class, target_count,
-                                            Hz, window_s = window_setting, 
-                                            trend_frac = 0.5, noise_frac = 0.1, amp_sd = 0.1)
-    synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
-  
-  } else if (method == "DTW") {
-    synth_features <- DTW_minority(raw_data = raw_data, 
-                                   feature_data = feature_data, 
-                                   target_class, Hz, 
-                                   window_s = window_setting, 
-                                   n_avg = 3) # 1 changes nothing 
-    synth_features <- synth_features %>% mutate(Time = feature_data$Time[1])
-                              
-  } else {
-    
-    print("Please choose from defined list of boosting options (in the config file).")
-    
-  }
-  
-  if (is.null(synth_features)) return (NULL)
-  
-  boosted_data <- unique(rbindlist(list(synth_features, feature_data),
-                                   use.names = TRUE, fill = TRUE)) # this will also remove any possible duplicates
+      boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
+  } 
   
  if (method == "Scramble"){ # Control 2
   # oversample to bring to total count and then scramble the lables
