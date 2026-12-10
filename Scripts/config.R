@@ -52,13 +52,12 @@ methods_colours <- c(
   "Weighted" = "firebrick3",
   "Oversample" = "coral",
   "Overlap50" = "goldenrod2", 
-  "Overlap90" = "khaki2", 
-  "RandomNoise" = "aquamarine3", 
-  "Rotation" = "darkcyan", 
-  "SMOTE_within" = "powderblue", 
-  "SMOTE_between" = "slateblue2", 
-  "Decomposition" = "plum", 
-  "DTW" = "darkslategrey"
+  "Overlap90" = "aquamarine3", 
+  "RandomNoise" = "darkcyan", 
+  "Rotation" = "powderblue", 
+  "SMOTE" = "plum", 
+  "Decomposition" = "rosybrown1", 
+  "DTW" = "lavenderblush2"
   )
 
 # Functions -----------------------------------------------------------------
@@ -78,22 +77,14 @@ set.seed(1000)
 
 settings <- fread("Data/DatasetCharacteristics.csv")
 
-boost_methods <- c(# Controls
-                   "Nothing",
+boost_methods <- c("Nothing",
                    "Weighted",
                    "Oversample",
-                   # "Scramble",
-                   # "Useless",
-                   # "Rotation_Useless",
-                   
-                   # Methods
                    "Overlap50",
                    "Overlap90",
                    "RandomNoise",
                    "Rotation",
                    "SMOTE"
-                   #"DTW",
-                   #"Decomposition"
 )
 
 all_species <- c("Clemente_Impala", "Gaschk_Quoll", "Galea_Cat", "Sparkes_Koala")

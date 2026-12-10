@@ -12,7 +12,7 @@ boost_methods <- c(
   "Overlap90",
   "RandomNoise",
   "Rotation",
-  "SMOTE_between"
+  "SMOTE"
   )
 
 
@@ -22,7 +22,7 @@ files <- list.files(
   recursive = TRUE,
   full.names = TRUE
 )
-files <- files[grepl("Majority_windows|Baseline_performance\\.csv$", files)]
+files <- files[grepl("Trials|Baseline_performance\\.csv$", files)]
 
 results <- rbindlist(lapply(files, fread), fill = TRUE) %>%
   as_tibble() %>%
@@ -85,7 +85,7 @@ prelim_recovery <- full %>%
 ggplot(prelim_recovery, 
   aes(x = prop, y = mean_change, colour = method, group = method)) +
   geom_hline(yintercept = 0, linetype = "dashed") + # baseline
-  geom_line(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline"))) +
+  geom_line(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), linewidth = 0.75) +
   geom_point(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), size = 3) +
   geom_errorbar(
     data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")),
@@ -102,7 +102,7 @@ ggplot(prelim_recovery,
   ) +
   scale_colour_manual(values = methods_colours) +
   labs(
-    x = "Proportion retained",
+    x = "Windows retained",
     y = "Change in F1 relative to baseline"
   ) +
   my_theme()
@@ -122,7 +122,7 @@ prelim_improve <- full %>%
 ggplot(prelim_improve, 
        aes(x = prop, y = mean_change, colour = method, group = method)) +
   geom_hline(yintercept = 0, linetype = "dashed") + # baseline
-  geom_line(data = ~ dplyr::filter(.x, method != "Nothing")) +
+  geom_line(data = ~ dplyr::filter(.x, method != "Nothing"), linewidth = 0.75) +
   geom_point(
     data = ~ dplyr::filter(.x, method != "Nothing"),
     size = 3
@@ -142,7 +142,7 @@ ggplot(prelim_improve,
   ) +
   scale_colour_manual(values = methods_colours) +
   labs(
-    x = "Proportion retained",
+    x = "Windows retained",
     y = "Change in F1 relative to no augmentation"
   ) +
   my_theme()

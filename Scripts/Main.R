@@ -22,15 +22,13 @@ for (species in all_species){
   feats <- generate_features_master(raw_data, sample_rate = settings$Hz[settings$Species == species],
                                     overlap_setting = 0, window_setting =1)
   run_benchmarking_trials(species, features = feats, hyperparameters, metadata_cols,
-                          k = 3 # this is the number of test data folds -- must be 2 or more fr code to work
-                          )
+                          k = 3) # this is the number of test data folds -- must be 2 or more fr code to work
 
   # Subsampling trials -----------------------------------------------------
-  boost_methods <- c("Nothing", "Overlap90")
-  cut_conditions <- c(10, 1000)
+  cut_conditions <- c(1, 10, 100, 1000, 2000)
   run_subsampling_trials(species,
                       sample_rate = settings$Hz[settings$Species == species],
-                      raw_data,
+                      raw_data, feats,
                       hyperparameters, metadata_cols, boost_methods, cut_conditions,
                       k = 3, # this is the number of test data folds -- must be 2 or more fr code to work
                       n_reps = 1) # this is how many reps within each fold (have set to 1 for now)

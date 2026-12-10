@@ -23,7 +23,7 @@ find_optimal_hyperparameters <- function(species, settings, dat){
   return(hpo)
 }
 
-run_subsampling_trials <- function(species, sample_rate, raw_data, hyperparameters, metadata_cols, boost_methods, cut_conditions, k, n_reps = 10){
+run_subsampling_trials <- function(species, sample_rate, raw_data, feats, hyperparameters, metadata_cols, boost_methods, cut_conditions, k, n_reps = 10){
   #' Wrapper function for trials downsampling and then augmenting the majority class
   #' species: key name
   #' sample_rate (int): Sampling frequency
@@ -35,13 +35,10 @@ run_subsampling_trials <- function(species, sample_rate, raw_data, hyperparamete
   #' metadata_cols: non-feature columns (passed explicitly rather than read from the global env)
   #' n_reps (int): number of subsampling replicates per fold
   
-  # cheeky generate features here so I can use it t determine the number of samples
-  feats <- generate_features_master(raw_data, sample_rate, overlap_setting = 0, window_setting =1)
-  
   # set up for the experiment 
   ID_groups <- make_ID_groups(raw_data, k = k, seed = 42)
   grid <- expand.grid(subsample = cut_conditions, method = boost_methods, stringsAsFactors = FALSE)
-  out_dir <- file.path("Output", species, "Majority_windows") # arbitary legacy name to change in future
+  out_dir <- file.path("Output", species, "Trials") 
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)  # otherwise the first fwrite fails
   
   all_metrics <- vector("list", nrow(grid))
@@ -61,10 +58,6 @@ run_subsampling_trials <- function(species, sample_rate, raw_data, hyperparamete
       message(behaviour)
       
       target_class <- behaviour # set this to be the target for the round
-      if (grid$subsample[j] * sample_rate > nrow(raw_data[raw_data$Activity == behaviour])){
-        next # if there aren't enough samples, just skip it
-      }
-        
       fold_metrics <- vector("list", k * n_reps)  # one slot per fold x replicate (was indexed by r only, so folds overwrote each other)
       idx <- 0L
       for (f in seq_len(k)){ # this is the k number of folds (reps) -> must be greater than 2
@@ -74,8 +67,7 @@ run_subsampling_trials <- function(species, sample_rate, raw_data, hyperparamete
         # and the training ones
         train_raw <- raw_data %>% dplyr::filter(!ID %in% test_IDs)
       
-        # what I will be augmenting up to (recopvery to same level as full daatset) 
-        # TODO: Fix how this is calculatyed
+        # what I will be augmenting up to (recopvery to same level as full training set) 
         target_count <- feats %>% dplyr::filter(!ID %in% test_IDs) %>% dplyr::filter(Activity == target_class) %>% nrow()
         
         # subsampling it multiple times
@@ -88,7 +80,6 @@ run_subsampling_trials <- function(species, sample_rate, raw_data, hyperparamete
           # and now boost the sampled training data if it can be done
           boosted <- boost_training_data(
             raw_data = selected_raw,
-            features = feats %>% dplyr::filter(!ID %in% test_IDs), # just stop me from having to regerate them
             metadata_cols, target_class, target_count,
             method = grid$method[j],
             sample_rate

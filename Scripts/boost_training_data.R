@@ -125,7 +125,7 @@ noise_minority <- function(original_features, metadata_cols, target_class, targe
   return (synth_features)
 }
 
-rotation_minority <- function(raw_data, target_class, target_n,
+rotation_minority <- function(raw_data, target_class, n_needed,
                               Hz, window_s, max_angle = 15, rot_axis = NULL,
                               axis_cols = c("X", "Y", "Z")) {
   # rotate real raw windows by small random angles, then compute features
@@ -143,16 +143,11 @@ rotation_minority <- function(raw_data, target_class, target_n,
   
   synth_raw_list <- lapply(intersect(target_class, unique(raw_data$Activity)), function(cls) {
     
-    have <- sum(feature_data$Activity == cls)
-    n_needed <- target_n - have
-    
     # class already at or above the mean: add extra_prop of its current count instead
-    if (n_needed <= 0){ 
+    if (n_needed <= 0) {
       message("Already at maximum count")
+      return(NULL)   # only when the class has 0 windows
     }
-    
-    message("class ", cls, ": have = ", have, ", target_n = ", target_n, ", adding = ", n_needed)
-    if (n_needed <= 0) return(NULL)   # only when the class has 0 windows
     
     # non-overlapping raw windows of this class, within contiguous runs per ID
     cls_windows <- raw_data %>%
@@ -161,30 +156,34 @@ rotation_minority <- function(raw_data, target_class, target_n,
       dplyr::filter(.data[["Activity"]] == cls) %>%
       group_by(ID, run = cumsum(c(1, diff(.row)) != 1)) %>%
       group_map(~ {
-        m   <- as.matrix(.x[, axis_cols, drop = FALSE])
-        n_w <- nrow(m) %/% win_len
-        lapply(seq_len(n_w), function(i) m[((i - 1) * win_len + 1):(i * win_len), , drop = FALSE])
+        n_w <- nrow(.x) %/% win_len
+        lapply(seq_len(n_w), function(i) {
+          idx <- ((i - 1) * win_len + 1):(i * win_len)
+          list(m    = as.matrix(.x[idx, axis_cols, drop = FALSE]),
+               time = .x$Time[idx])
+        })
       }) %>%
       unlist(recursive = FALSE)
     
     if (length(cls_windows) == 0) {
       warning("No windows of length ", win_len, " for class '", cls, "'")
-      cls_windows <- list()
       return(NULL)
     }
     
+    message("class ", cls, ": have = ", length(cls_windows), ", adding = ", n_needed)
+    
     # code courtesy of claude
     lapply(seq_len(n_needed), function(i) {
-      m <- cls_windows[[sample.int(length(cls_windows), 1)]]
+      w <- cls_windows[[sample.int(length(cls_windows), 1)]]
       axis <- if (is.null(rot_axis)) rnorm(3) else rot_axis
       theta <- runif(1, -max_angle, max_angle) * pi / 180
-      m <- m %*% t(rot_mat(axis, theta))     # rotate every row (sample)
+      m <- w$m %*% t(rot_mat(axis, theta))     # rotate every row (sample)
       colnames(m) <- axis_cols
       
       out <- as.data.frame(m)
       out$ID   <- paste0("Synth_", cls, "_", i)   # unique per window so none get merged
-      out$Time <- "NA"
-      out[["Activity"]] <- cls
+      out$Time <- w$time # original timestamps preserved so the generate features doesnt break
+      out$Activity <- cls
       out
     }) %>% bind_rows()
   })
@@ -238,7 +237,7 @@ smote_minority <- function(training_data, metadata_cols, target_class, target_n,
     have     <- length(cls_idx)
     n_needed <- target_n - have   # synthetic rows needed to land on exactly target_n
     
-    message("class ", cls, " (", smote_method, "): have = ", have,
+    message("class ", cls, "): have = ", have,
             ", target_n = ", target_n, ", adding = ", max(n_needed, 0))
     if (n_needed <= 0) return(NULL)
     
@@ -255,7 +254,7 @@ smote_minority <- function(training_data, metadata_cols, target_class, target_n,
       
   
 # main wrapper ------------------------------------------------------------
-boost_training_data <- function(raw_data, features, metadata_cols, target_class, target_count, method, Hz, window_setting = 1){
+boost_training_data <- function(raw_data, metadata_cols, target_class, target_count, method, Hz, window_setting = 1){
   #' Function for boosting the minority representation in the training data... I hate this code, so ugly.
   #' Requires input of the raw data and the feature data fml...
   #' raw_data: dataframe of training feature data
@@ -266,8 +265,8 @@ boost_training_data <- function(raw_data, features, metadata_cols, target_class,
   #' Hz: frequency of the sampling 
   #' path_to_features: In case these have already been generated, saves a lot of time. Ugly tho.
    
-  # generate the feature data
-  feature_data <- features
+  # generate the feature data from this subset of the data
+  feature_data <- generate_features_master(raw_data, sample_rate = Hz, overlap_setting = 0, window_setting =1)
   
   if (method %in% c("Nothing", "Weighted")){
     # just give this back to us for now
@@ -281,6 +280,9 @@ boost_training_data <- function(raw_data, features, metadata_cols, target_class,
   } else if (grepl("Overlap", method, fixed = TRUE)){
     overlap_percent <- as.numeric(gsub("Overlap", "", method))
     synth_features <- overlap_minority(raw_data, Hz, metadata_cols, target_class, window_setting, overlap_percent)
+    if (nrow(synth_features)>0){
+      synth_features <- synth_features %>% dplyr::filter(Activity == target_class) # get rid of the non target ones
+    }
     boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
   } else if (method == "RandomNoise"){
@@ -288,7 +290,11 @@ boost_training_data <- function(raw_data, features, metadata_cols, target_class,
     boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
   } else if (method == "Rotation") {
-    synth_features <- rotation_minority(raw_data, target_class, target_count, Hz, window_setting,
+    
+    have <- feature_data %>% dplyr::filter(Activity == target_class) %>% nrow()
+    n_needed <- target_count - have
+    
+    synth_features <- rotation_minority(raw_data, target_class, n_needed, Hz, window_setting,
                                         max_angle = 5) # how much it can rotate by... have made this conservative
     boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
@@ -299,8 +305,7 @@ boost_training_data <- function(raw_data, features, metadata_cols, target_class,
         return(NULL) # exit out if this can't be done # this is definitely going to error downstream UGH
       }
       
-      synth_features <- smote_minority(training_data = feature_data, 
-                                       smote_method = "SMOTE", 
+      synth_features <- smote_minority(training_data = feature_data,
                                        metadata_cols, target_class, target_count,
                                        k = 5)
       boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
