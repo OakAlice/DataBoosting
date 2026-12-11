@@ -16,6 +16,7 @@ pacman::p_load(
   uwot,
   cluster,
   glmmTMB,
+  emmeans,
   marginaleffects,
   colorspace
 )
@@ -93,7 +94,4 @@ available_axes <- c("X", "Y", "Z")
 metadata_cols <- c("Activity", "ID", "Time", "win_id")
 target_col <- "Activity"
 type <- "multiclass"
-
-# cut_conditions <- c(0.01, 0.1, 0.5, 1, 5, 10, 25, 50, 75)
-cut_conditions <- c(1, 10, 100, 1000, 5000) # c(1, 5, 10, 50, 100, 500, 1000, 5000) 
-stratification <- "windows" # "IDs", "bouts", "random", "windows"
+cut_conditions <- c(1, 10, 100, 1000, 2000)

@@ -76,6 +76,7 @@ run_subsampling_trials <- function(species, sample_rate, raw_data, feats, hyperp
           idx <- idx + 1L
           
           selected_raw <- subset_target_data(train = train_raw, cut = grid$subsample[j], target_class)
+          if (is.null(selected_raw)) next # not enough data for this cut
           
           # and now boost the sampled training data if it can be done
           boosted <- boost_training_data(
@@ -120,7 +121,6 @@ run_subsampling_trials <- function(species, sample_rate, raw_data, feats, hyperp
     file.rename(tmp, path)
       
     }
-    
   
   rbindlist(all_metrics, fill = TRUE)  # return everything (previously returned NULL)
 }
@@ -130,10 +130,15 @@ run_benchmarking_trials<- function(species, features = dat$features, hyperparame
   # this sucks that I didn't just do it in the other loop
   # UGH anyways. Used the same seed so hopefully the same.
   
-  # set up for the experiment 
-  ID_groups <- make_ID_groups(features, k = k, seed = 42)
   out_dir <- file.path("Output", species)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)  # otherwise the first fwrite fails
+  
+  if (file.exists(file.path(out_dir, "Baseline_performance.csv"))){
+    return(NULL)
+  }
+  
+  # set up for the experiment 
+  ID_groups <- make_ID_groups(features, k = k, seed = 42)
   
   fold_metrics <- vector("list", k)  # one slot per fold x replicate (was indexed by r only, so folds overwrote each other)
   idx <- 0L

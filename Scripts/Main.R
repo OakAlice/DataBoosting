@@ -8,6 +8,7 @@ source("Scripts/config.R") # file with all the config infomation for the analysi
 # reset_everything() # deletes everything except the raw data to clean dir for a fresh run
 
 # species <- "Sparkes_Koala"
+boost_methods <- c("Weighted")
 for (species in all_species){
   
   # Generate the base features ----------------------------------------------
@@ -25,7 +26,6 @@ for (species in all_species){
                           k = 3) # this is the number of test data folds -- must be 2 or more fr code to work
 
   # Subsampling trials -----------------------------------------------------
-  cut_conditions <- c(1, 10, 100, 1000, 2000)
   run_subsampling_trials(species,
                       sample_rate = settings$Hz[settings$Species == species],
                       raw_data, feats,

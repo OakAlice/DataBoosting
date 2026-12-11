@@ -306,7 +306,7 @@ boost_training_data <- function(raw_data, metadata_cols, target_class, target_co
       }
       
       synth_features <- smote_minority(training_data = feature_data,
-                                       metadata_cols, target_class, target_count,
+                                       metadata_cols, target_class, target_n = target_count,
                                        k = 5)
       boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
   } 

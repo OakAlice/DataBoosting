@@ -35,35 +35,37 @@ design_build_RF <- function(data, weighted = FALSE, metadata_cols, hyperparamete
     best_mtry <- length(clean_cols)
   }
   
-  RF_model <- ranger(
-    dependent.variable.name = "Activity",
-    data = training_data,
-    num.trees = best_number_trees,
-    mtry = best_mtry,
-    max.depth = best_max_depth,
-    min.node.size = max(5, ceiling(0.01 * nrow(training_data))),
-    classification = TRUE,
-    probability = TRUE
-  ) 
+  if(weighted == FALSE){
   
-  # if(method == "Weighted"){
-  #   # weight by class frequency
-  #   class_freq <- table(training_data$Activity)
-  #   class_weights <- 1 / class_freq
-  #   class_weights <- class_weights / sum(class_weights)
-  #   weight <- class_weights[training_data$Activity]
-  #   
-  #   RF_model <- ranger(
-  #     dependent.variable.name = "Activity",
-  #     data = training_data,
-  #     num.trees = best_number_trees,
-  #     mtry = best_mtry,
-  #     max.depth = best_max_depth,
-  #     classification = TRUE,
-  #     case.weights = weight,
-  #     probability = TRUE
-  #   )
-  # }
+    RF_model <- ranger(
+      dependent.variable.name = "Activity",
+      data = training_data,
+      num.trees = best_number_trees,
+      mtry = best_mtry,
+      max.depth = best_max_depth,
+      min.node.size = max(5, ceiling(0.01 * nrow(training_data))),
+      classification = TRUE,
+      probability = TRUE
+    ) 
+  
+  } else {
+    # weight by class frequency
+    class_freq <- table(training_data$Activity)
+    class_weights <- 1 / class_freq
+    class_weights <- class_weights / sum(class_weights)
+    weight <- class_weights[training_data$Activity]
+
+    RF_model <- ranger(
+      dependent.variable.name = "Activity",
+      data = training_data,
+      num.trees = best_number_trees,
+      mtry = best_mtry,
+      max.depth = best_max_depth,
+      classification = TRUE,
+      case.weights = weight,
+      probability = TRUE
+    )
+  }
   
   return(list(RF_model = RF_model,
               hyperparameters = hyperparameters))   

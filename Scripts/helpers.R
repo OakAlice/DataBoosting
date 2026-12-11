@@ -32,10 +32,16 @@ subset_target_data <- function(train, cut, target_class){
   target <- train %>% dplyr::filter(Activity == target_class) # this is the data we're messing with
   target$key <- paste0(target$ID, "_", lubridate::round_date(target$Time, unit = "second"))
   # unique seconds 
-  target_keys <- sample(target$key, cut)
+  keys <- unique(target$key)
+  
+  if (cut > length(keys)){
+    message("class ", target_class, ": only ", length(keys), " seconds available (wanted ", cut, "), skipping.")
+    return(NULL) # return nothing, which triggers a skip
+  }
+  target_keys <- sample(keys, cut)
   
   target_selected <- target %>% dplyr::filter(key %in% target_keys) %>% select(-key)
-    
+  
   all <- bind_rows(train %>% dplyr::filter(Activity != target_class), target_selected)
   
   return(all)
