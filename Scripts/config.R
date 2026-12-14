@@ -38,11 +38,10 @@ my_theme <- function() {
 }
 
 more_colours <- c(
-  "firebrick3", "tomato", "coral", "darkorange2", "sienna3", "tan2", "rosybrown1",
-  "goldenrod2", "lemonchiffon2", "khaki2", "gold1",
-  "springgreen3", "darkseagreen4", "seagreen", "olivedrab4", "darkcyan", "aquamarine3", "palegreen3",
+  "firebrick3", "tomato", "coral", "tan2", "goldenrod2", "khaki2", 
+  "springgreen3", "seagreen", "darkcyan", "aquamarine3", "palegreen3",
   "skyblue4", "deepskyblue3", "cornflowerblue", "powderblue", "royalblue4", "slateblue2", "lightslateblue", "lightcyan4",
-  "purple4", "mediumpurple3", "mediumorchid", "plum", "orchid3", "thistle",
+  "purple4", "orchid3", "plum", "thistle",
   "deeppink3", "hotpink", "lightpink1",
   "mistyrose3", "lavenderblush2", "seashell2"
 )
@@ -88,7 +87,7 @@ boost_methods <- c("Nothing",
                    "SMOTE"
 )
 
-all_species <- c("Clemente_Impala", "Gaschk_Quoll", "Galea_Cat", "Sparkes_Koala")
+all_species <- c("Clemente_Impala", "Gaschk_Quoll", "Galea_Cat", "Sparkes_Koala", "Kimber_Dingo")
 
 available_axes <- c("X", "Y", "Z")
 metadata_cols <- c("Activity", "ID", "Time", "win_id")

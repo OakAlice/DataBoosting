@@ -7,8 +7,7 @@ source("Scripts/config.R") # file with all the config infomation for the analysi
 
 # reset_everything() # deletes everything except the raw data to clean dir for a fresh run
 
-# species <- "Sparkes_Koala"
-boost_methods <- c("Weighted")
+# species <- "Kimber_Dingo"
 for (species in all_species){
   
   # Generate the base features ----------------------------------------------

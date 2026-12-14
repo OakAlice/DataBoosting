@@ -15,6 +15,7 @@ boost_methods <- c(
   "SMOTE"
   )
 
+pd = position_dodge(width = 0.5)
 
 # Load in and prepare the data --------------------------------------------
 files <- list.files(
@@ -70,7 +71,46 @@ full <- results %>%
   ) 
 
 
-# Visualise quickly -----------------------------------------------------
+
+
+# How much data is needed (no aug, just downsamp) ---------------------------
+nothing <- full %>% 
+  dplyr::filter(method == "Nothing") %>%
+  group_by(prop) %>%  #species, Behaviour, 
+  summarise(
+    n = n(),
+    mean_F1 = mean(F1, na.rm = TRUE),
+    sd = sd(F1, na.rm = TRUE),
+    se = sd / sqrt(n),
+    .groups = "drop"
+  ) %>%
+  arrange(prop) %>% # species, Behaviour, 
+  #group_by(species, Behaviour)
+  mutate(
+    change_F1 = mean_F1 - lag(mean_F1),
+    relative_change = change_F1 / lag(mean_F1)
+  ) %>%
+  ungroup()
+
+nothing_performance_plot <- ggplot(nothing, 
+       aes(x = prop, y = mean_F1)) +#, colour = Behaviour, group = Behaviour)) +
+  geom_point(size = 3) +
+  geom_errorbar(
+    aes(ymin = mean_F1 - 1.96 * se, ymax = mean_F1 + 1.96 * se),
+    width = 0.1, linewidth = 1
+  ) +
+  geom_path(linewidth = 1) +
+  scale_colour_manual(values = more_colours) +
+  labs(
+    x = "Windows retained",
+    y = "F1 score"
+  ) +
+  my_theme() #+ 
+  #facet_wrap(~species)
+
+ggsave("Manuscript/Figures/Nothing_Performance.png", nothing_performance_plot)
+
+
 # recopvering performance -----------------------------------------------
 prelim_recovery <- full %>%
   group_by(species, method, prop) %>%
@@ -82,20 +122,20 @@ prelim_recovery <- full %>%
     .groups = "drop"
   )
 
-ggplot(prelim_recovery, 
+recovery_plot_absolute <- ggplot(prelim_recovery, 
   aes(x = prop, y = mean_change, colour = method, group = method)) +
   geom_hline(yintercept = 0, linetype = "dashed") + # baseline
-  geom_line(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), position = pd, linewidth = 0.75) +
+  # geom_line(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), position = pd, linewidth = 0.75) +
   geom_point(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), position = pd, size = 3) +
   geom_errorbar(
     data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")),
     aes(ymin = mean_change - 1.96 * se, ymax = mean_change + 1.96 * se),
-    position = pd, width = 0.1, linewidth = 1
+    width = 0.1, linewidth = 1, position = pd
   ) +
   geom_point(
     data = ~ dplyr::filter(.x, method == "Nothing"),
     aes(x = prop, y = mean_change),
-    position = pd, inherit.aes = FALSE, shape = 8, colour = "black", size = 4
+    inherit.aes = FALSE, shape = 8, colour = "black", size = 4, position = pd
   ) +
   scale_colour_manual(values = methods_colours) +
   labs(
@@ -105,62 +145,83 @@ ggplot(prelim_recovery,
   my_theme() + 
   facet_wrap(~species)
 
-# and performance over nothing -------------------------------------------
-prelim_improve <- full %>%
-  group_by(species, method, prop) %>%
-  summarise(
-    n = n(),
-    mean_change = mean(change_nothing, na.rm = TRUE),
-    sd = sd(change_nothing, na.rm = TRUE),
-    se = sd / sqrt(n),
-    .groups = "drop"
-  ) %>%
-  filter(!method == "Baseline")
+ggsave("Manuscript/Figures/Recovery_Absolute.png", recovery_plot_absolute)
 
-ggplot(prelim_improve, 
-       aes(x = prop, y = mean_change, colour = method, group = method)) +
-  geom_hline(yintercept = 0, linetype = "dashed") + # baseline
-  geom_line(data = ~ dplyr::filter(.x, method != "Nothing"), position = pd, linewidth = 0.75) +
-  geom_point(
-    data = ~ dplyr::filter(.x, method != "Nothing"),
-    position = pd,
-    size = 3
+
+# Recovery abbpunting for the baselines ------------------------------------
+means <- results |>
+  summarise(F1 = mean(F1, na.rm = TRUE),
+            .by = c(Species, Behaviour, method, prop))
+
+keys <- c("Species", "Behaviour")
+
+base <- means |>
+  filter(method == "Baseline") |>
+  select(all_of(keys), Baseline = F1)
+
+nothing <- means |>
+  filter(method == "Nothing") |>
+  select(all_of(keys), prop, Nothing = F1)
+
+scored <- means |>
+  filter(method != "Baseline") |>
+  left_join(base, by = keys) |>
+  left_join(nothing, by = c(keys, "prop")) |>
+  mutate(gap = Baseline - Nothing,
+         score = if_else(gap > 0.05, (F1 - Nothing) / gap, NA_real_))
+
+scored_summary <- scored %>%
+  group_by(prop, method) %>% 
+  summarise(n = n(),
+            mean_score = mean(score, na.rm = TRUE),
+            sd = sd(score, na.rm = TRUE),
+            se = sd / sqrt(n),
+            .groups = "drop"
+  )
+
+
+recovery_plot_relative <- ggplot(scored_summary %>% dplyr::filter(!method == "Nothing"), 
+       aes(x = prop, y = mean_score, colour = method)) + 
+  geom_point(position = pd, size = 3) +
+  geom_errorbar(
+    aes(ymin = mean_score - 1.96 * se, ymax = mean_score + 1.96 * se),
+    width = 0.1, linewidth = 1, position = pd
   ) +
-  geom_errorbar(data = ~ dplyr::filter(.x, method != "Nothing"),
-    aes(ymin = mean_change - 1.96 * se, ymax = mean_change + 1.96 * se),
-    position = pd, width = 0.1, linewidth = 1
-  ) +
+  geom_hline(yintercept = 0, linetype = "dashed") + # nothing
+  geom_hline(yintercept = 1, linetype = "dashed") + # baseline
   scale_colour_manual(values = methods_colours) +
   labs(
     x = "Windows retained",
-    y = "Change in F1 relative to no augmentation"
+    y = "Relative F1 recovery\n(0 = Nothing, 1 = Baseline)",
+    colour = "Method"
   ) +
-  my_theme() + 
-  facet_wrap(~species)
+  my_theme()
+
+ggsave("Manuscript/Figures/Recovery_Relative.png", recovery_plot_relative)
 
 
 
 # Jaime, pull that up -----------------------------------------------------
 # Reusing the code that Dave wrote with me last time
-df <- full %>%
-  dplyr::filter(method != "Baseline", !is.na(change_baseline)) %>%
+df <- scored %>%
+  dplyr::filter(method != "Baseline", !is.na(score)) %>%
   mutate(method = relevel(factor(method), ref = "Nothing"),
          prop = factor(prop),
-         run = interaction(species, prop, drop = TRUE))
+         run = interaction(Species, Behaviour, prop, drop = TRUE))
 
 
 df1 <- filter(df, !method %in% c("Baseline", "Nothing")) %>%  
   mutate(method = fct_drop(method)) 
 
-m1 <- glmmTMB(change_nothing ~ method + (1|species/run), data = df1)
-summary(m1) # this is relative to Nothing
+m1 <- glmmTMB(score ~ method + (1|Species/run), data = df1)
+# summary(m1) # this is relative to one of the methods
 m1.2 <- update(m1, ~. -1) #*** the `-1` removes the intercept
 summary(m1.2)
 
+emmeans::emmeans(m1.2, pairwise ~ method)
 
 # DHARMa::simulateResiduals(m1.2, plot = TRUE)
 
-#*** If you wanted an overall plot that illustrates the results for the fixed effects averaged over the random effects (mirroring your summary table)
 group_preds <- predictions(m1.2,
                            re.form = NA) %>%   # Includes fixed + random effects
   as_tibble()
@@ -171,20 +232,16 @@ overall_plot <- ggplot(group_preds,
                            colour = method)) +
   geom_errorbar(aes(ymin = conf.low,
                     ymax = conf.high),
-                width = .05) +
+                width = .05, linewidth = 1) +
   geom_point(size = 5) +
-  geom_hline(yintercept = 0,
-             linetype = "dashed",
-             colour = "darkslategrey") +
+  geom_hline(yintercept = 0, linetype = "dashed", colour = "darkslategrey") +
+  geom_hline(yintercept = 1, linetype = "dashed" , colour = "darkslategrey") +
   labs(x = "Method",
-       y = "Mean change in F1 (relative to no augmentation)") +
+       y = "Estimated F1 recovery\n(0 = Nothing, 1 = Baseline)") +
   my_theme() +
   scale_colour_manual(values = methods_colours) +
   theme(legend.position = "none")
 
 overall_plot
-
-
-
-
+ggsave("Manuscript/Figures/Overall_Effects.png", overall_plot)
 
