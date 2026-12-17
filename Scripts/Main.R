@@ -8,11 +8,12 @@ source("Scripts/config.R") # file with all the config infomation for the analysi
 # reset_everything() # deletes everything except the raw data to clean dir for a fresh run
 
 # species <- "Kimber_Dingo"
+# boost_methods <- "RotateWarp"
 for (species in all_species){
   
   # Generate the base features ----------------------------------------------
   raw_data <- fread(file.path("Data", species, "Formatted_raw_data.csv"))
-  
+
   # Fit a RF to all the data once -------------------------------------------
   # hyperparameters <- find_optimal_hyperparameters(species, settings, dat)
   hyperparameters <- "default" # fast option... note that optimisation no longer works with the code changes Ive made anyway
@@ -33,5 +34,5 @@ for (species in all_species){
                       n_reps = 1) # this is how many reps within each fold (have set to 1 for now)
 }
 
-# go to the analysis.R file to visualise and run stats etc.
+ # go to the analysis.R file to visualise and run stats etc.
 # go to the case_study.R to see this used in an ecological application

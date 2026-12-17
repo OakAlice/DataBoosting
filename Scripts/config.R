@@ -18,7 +18,8 @@ pacman::p_load(
   glmmTMB,
   emmeans,
   marginaleffects,
-  colorspace
+  colorspace,
+  vegan
 )
 
 # Plotting ----------------------------------------------------------------
@@ -56,8 +57,8 @@ methods_colours <- c(
   "RandomNoise" = "darkcyan", 
   "Rotation" = "powderblue", 
   "SMOTE" = "plum", 
-  "Decomposition" = "rosybrown1", 
-  "DTW" = "lavenderblush2"
+  "Warp" = "rosybrown1", 
+  "RotateWarp" = "lavenderblush2"
   )
 
 # Functions -----------------------------------------------------------------
@@ -68,8 +69,6 @@ source("Scripts/generate_features.R")
 source("Scripts/boost_training_data.R")
 source("Scripts/model_optimisation.R")
 source("Scripts/performance_testing.R")
-source("Scripts/silhouette.R")
-source("Scripts/visualise_features.R")
 # source("Scripts/analysis.R")
 
 # variables ----------------------------------------------------------------
@@ -84,10 +83,13 @@ boost_methods <- c("Nothing",
                    "Overlap90",
                    "RandomNoise",
                    "Rotation",
-                   "SMOTE"
+                   "SMOTE",
+                   "Warp",
+                   "RotateWarp" # Combo method
 )
 
-all_species <- c("Clemente_Impala", "Gaschk_Quoll", "Galea_Cat", "Sparkes_Koala", "Kimber_Dingo")
+all_species <- c("Clemente_Impala", "Dickinson_Goat", "Dickinson_Ibex", "Dunford_Cat", "Galea_Cat", "Gaschk_Quoll", "HarveyCaroll_Pangolin", "Kimber_Dingo", "Ladds_Seal", "Marcato_Dog", "Mauny_Goat", "Smit_Cat", "Sparkes_Koala", "Unused", "Vehkaoja_Dog", "Yu_Duck")
+
 
 available_axes <- c("X", "Y", "Z")
 metadata_cols <- c("Activity", "ID", "Time", "win_id")

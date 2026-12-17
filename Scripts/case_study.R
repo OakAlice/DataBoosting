@@ -7,20 +7,16 @@ sample_rate <- 50
 
 # define the colours specially so the target (which happens to be the last beh) 
 # is bright blue and the others are tan/brown
-quoll_colours <- c(
-  "firebrick3", "tomato", "coral", "darkorange2", "sandybrown",
-  "burlywood2", "darksalmon", "rosybrown", "lightpink1", "lavenderblush3",
-  "cornflowerblue"
-)
 impala_colours <- c(
-  "firebrick3", "coral", "sandybrown", "burlywood2", "cornflowerblue",
-  "rosybrown", "lightpink", "lavenderblush3"
+  "Foraging_Headdown" = "firebrick3", 
+  "Foraging_Headup" = "coral", 
+  "Locomotion_Fast" = "goldenrod2", 
+  "Grooming" = "sandybrown",
+  "Locomotion_Walk" = "cornflowerblue", 
+  "Other" = "burlywood2",
+  "Stationary_Other" = "rosybrown", 
+  "Stationary_Vigilance" = "lightpink"
 )
-cat_colours <- c(
-  "firebrick3", "coral", "sandybrown", "cornflowerblue",
-  "burlywood2", "rosybrown2"
-)
-
 colour_palette <- impala_colours
 
 methods_colours <- c(
@@ -33,7 +29,7 @@ methods_colours <- c(
   "RandomNoise" = "darkcyan", 
   "Rotation" = "powderblue", 
   "SMOTE" = "plum", 
-  "Decomposition" = "rosybrown1", 
+  "Warp" = "rosybrown1", 
   "DTW" = "lavenderblush2"
 )
 
@@ -68,36 +64,18 @@ feature_data <- generate_features_master(labelled_data, sample_rate, overlap_set
 # Prepare the unlabelled data ---------------------------------------------
 if (!file.exists(file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))){
   
-  if (species == "Gaschk_Quoll"){
-    unlabelled_data <- fread(file.path("CaseStudy", species, "Formatted_unlabelled_data.csv"))
-    unlab_feature_data <- generate_features_master(unlabelled_data, sample_rate = 50, overlap_setting = 0, window_setting = 2)
-    unlab_feature_data <- unlab_feature_data$features
-    fwrite(unlab_feature_data, file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
-  } else if (species == "Clemente_Impala"){
-    files1 <- list.files("~/ImpalaProject/Data/RawData/Collar_12/Features", full.names = TRUE)
-    files2 <- list.files("~/ImpalaProject/Data/RawData/Collar_7/Features", full.names = TRUE)
-    files3 <- list.files("~/ImpalaProject/Data/RawData/Collar_15/Features", full.names = TRUE)
-    files4 <- list.files("~/ImpalaProject/Data/RawData/Collar_2/Features", full.names = TRUE)
-    files <- c(files1, files2, files3, files4)
-    data <- lapply(files, fread)
-    data <- rbindlist(data)
-    fwrite(data, file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
-  } else if (species == "Galea-Cat"){
-    files <- list.files("D:/OurDatasets/Galea_Cat/Galea_Cat_Axivity", full.names = TRUE)[1:3]
-    data <- lapply(files, function(x){
-      df <- fread(x)
-      colnames(df) <- c("Time", "X", "Y", "Z")
-      df$ID <- tools::file_path_sans_ext(basename(x))
-      df_feat <- generate_features_master(df, sample_rate = 50, overlap_setting = 0, window_setting = 2)
-      df_feat
-    })
-    unlab_feature_data <- rbindlist(data)
-    fwrite(unlab_feature_data, file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
-  }
+ files <- list.files("~/ImpalaProject/Data/RawData", full.names = TRUE, recursive = TRUE)
+ files <- files[grepl("/Features/", files)]
+ files <- unlist(lapply(split(files, dirname(dirname(files))), head, 3)) # only 3 from each
+ data <- lapply(files, fread)
+ data <- rbindlist(data)
+ fwrite(data, file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
+
+ unlab_feature_data <- data
+ 
 } else {
   unlab_feature_data <- fread(file.path("CaseStudy", species, "Feature_unlabelled_data.csv"))
 }
-
 
 # Explore the minority class ----------------------------------------------
 class_counts <- labelled_data %>% dplyr::count(ID, Activity) %>% mutate(mins = (n/sample_rate)/60)
@@ -158,8 +136,8 @@ case_study_performance_plot <- ggplot(others, aes(x = factor(prop), y = mean_F1,
   labs(x = "Windows retained", y = "F1 score") +
   my_theme() +
   facet_wrap(~Behaviour)
-ggsave("Manuscript/Figures/Case_Study_Performance_Plot.png", case_study_performance_plot)
-
+ggsave("Manuscript/Figures/Case_Study_Performance_Plot.png", case_study_performance_plot,
+       width = 10.8, height = 5.91)
 
 minority_class <- "Locomotion_Walk"
 
@@ -225,6 +203,17 @@ SMOTE_data <- boost_training_data(
 )
 SMOTE_data <- SMOTE_data$boosted_data
 
+# Warp 
+Warp_data <- boost_training_data(
+  raw_data = subsampled_raw,
+  metadata_cols, 
+  target_class = minority_class, 
+  target_count = target_count,
+  method = "Warp",
+  Hz = 50
+)
+Warp_data <- Warp_data$boosted_data
+
 # check
 all_data %>% dplyr::count(Activity)
 subsampled_data %>% dplyr::count(Activity)
@@ -232,18 +221,20 @@ overlap_data %>% dplyr::count(Activity)
 noise_data  %>% dplyr::count(Activity)
 rotation_data  %>% dplyr::count(Activity)
 SMOTE_data  %>% dplyr::count(Activity)
+Warp_data %>% dplyr::count(Activity)
 
 # make a dictionary
 data_dict <- list("Original" = all_data,
                   "Nothing" = subsampled_data,
-                  "Overlap" = overlap_data,
-                  "Noise" = noise_data,
+                  "Overlap90" = overlap_data,
+                  "RandomNoise" = noise_data,
                   "Rotation" = rotation_data,
-                  "SMOTE" = SMOTE_data
+                  "SMOTE" = SMOTE_data,
+                  "Warp" = Warp_data
                   )
 
 # Build models from each of them ------------------------------------------
-for (method in c("Original", "Nothing", "Overlap" , "Noise", "Rotation", "SMOTE")){ 
+for (method in c("Original", "Nothing", "Overlap90" , "RandomNoise", "Rotation", "SMOTE", 'Warp')){ 
   print(method)
   
   # extract
@@ -264,9 +255,6 @@ for (method in c("Original", "Nothing", "Overlap" , "Noise", "Rotation", "SMOTE"
   fwrite(metadata, file.path("CaseStudy", species, paste0(method, "_predictions.csv")))
 }
 
-
-
-
 # Compare the results -----------------------------------------------------
 prediction_files <- list.files(paste0("CaseStudy/", species), pattern = "_predictions.csv", full.names = TRUE, recursive = TRUE)
 predictions <- lapply(prediction_files, function(x){
@@ -274,12 +262,8 @@ predictions <- lapply(prediction_files, function(x){
 })
 predictions <- bind_rows(predictions)
 
-if (species == "Galea_Cat"){
-  predictions$Time <- as.POSIXct((predictions$Time - 719529)*86400, origin = "1970-01-01", tz = "UTC")
-}
-
 # Behavioural budget ------------------------------------------------------
-predictions$method <- factor(predictions$method, levels = c("Original", "Nothing", "Overlap", "Noise", "Rotation", "SMOTE"))
+predictions$method <- factor(predictions$method, levels = c("Original", "Nothing", "Overlap90", "RandomNoise", "Rotation", "SMOTE", "Warp"))
 
 # make the plots averaged over days and IDs
 budget <- predictions %>%
@@ -295,29 +279,30 @@ budget <- predictions %>%
   summarise(prop = mean(prop), .groups = "drop") %>%
   mutate(tod = as.POSIXct(tod, format = "%H:%M", tz = "UTC"))
 
-ggplot(budget, aes(x = tod, y = prop, fill = predicted_classes)) +
+combined_budget_plot <- ggplot(budget, aes(x = tod, y = prop, fill = predicted_classes)) +
   geom_col(position = "stack", width = 60 * 60) +
   scale_fill_manual(values = colour_palette) +
   scale_x_datetime(date_labels = "%H", date_breaks = "3 hours") +
   labs(x = "Hour of day", y = "Mean proportion", fill = "Activity") +
   my_theme() +
   facet_wrap(~method)
+ggsave("Manuscript/Figures/Combined_budget_plot.png", combined_budget_plot,
+       width = 10.8, height = 5.91)
 
 # compare the conditions
 walking_budget <- budget %>% dplyr::filter(predicted_classes == minority_class)
-ggplot(walking_budget, aes(x = tod, y = prop)) +
+walking_budget_plot <- ggplot(walking_budget, aes(x = tod, y = prop)) +
   geom_col(fill = "cornflowerblue") +
   scale_x_datetime(date_labels = "%H", date_breaks = "3 hours") +
   facet_wrap(~method) +
   labs(x = NULL, y = "Proportion") +
   my_theme() +
   theme(legend.position = "none")
+ggsave("Manuscript/Figures/Walking_budget_plot.png", walking_budget_plot)
 
 
 
-
-
-
+# Diference in time of day ------------------------------------------------
 budget <- predictions %>%
   mutate(
     date = as.Date(Time),
@@ -330,7 +315,6 @@ budget <- predictions %>%
   group_by(method, ID, tod, predicted_classes) %>%
   summarise(prop = mean(prop), .groups = "drop") %>%
   mutate(tod = as.POSIXct(tod, format = "%H:%M", tz = "UTC"))
-
 
 walk <- budget %>%
   ungroup() %>%
@@ -366,13 +350,10 @@ ggplot(paired, aes(x = tod, y = prop - ref, colour = method, fill = method)) +
   geom_smooth(span = 0.25, linewidth = 1) +
   scale_colour_manual(values = methods_colours) + 
   scale_fill_manual(values = methods_colours) + 
-  scale_x_datetime(date_labels = "%H:%M", date_breaks = "3 hours") +
-  labs(x = NULL, y = "Difference in proportion walking (method - original)") +
+  scale_x_datetime(date_labels = "%H", date_breaks = "3 hours") +
+  labs(x = NULL, y = "Difference in proportion walking\n (method - original)") +
   my_theme()
 
-
-
-  
 
 # Rank ordering -----------------------------------------------------------
 # which of the individuals does the most of the target behaviour

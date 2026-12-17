@@ -193,7 +193,8 @@ rotation_minority <- function(raw_data, target_class, n_needed,
   
   synth_features <- generate_features_master(data = synth_raw, sample_rate = Hz, overlap_setting = 0, window_setting  = window_s)
   synth_features$ID <- "Synth"
-  return(synth_features)
+  return(list(synth_raw = synth_raw,
+              synth_features = synth_features))
 }
 
 smote_minority <- function(training_data, metadata_cols, target_class, target_n, k = 5) {
@@ -251,7 +252,145 @@ smote_minority <- function(training_data, metadata_cols, target_class, target_n,
     rename(!!"Activity" := class) %>%
     mutate(ID = "Synth", Time = NA)
 }
-      
+
+
+window_warp_bout <- function(bout, signal_cols,
+                             warp_range = c(0.8, 1.2),
+                             window_range = c(0.2, 0.5)) {
+  #' Apply local window warping to a continuous accelerometer bout.
+  #' warp_range: temporal compression/stretching factor
+  #' window_range: proportion of bout to warp
+  
+  n <- nrow(bout)
+  
+  if (n < 10) return(NULL)
+  
+  # Select a window to warp
+  window_length <- sample(
+    max(3, floor(n * window_range[1])) :
+      max(3, floor(n * window_range[2])),
+    1
+  )
+  window_length <- min(window_length, n)
+  
+  start <- sample(seq_len(n - window_length + 1), 1)
+  end <- start + window_length - 1
+  
+  # Stretch or compress the selected window
+  factor <- runif(1, warp_range[1], warp_range[2])
+  new_length <- max(2, round(window_length * factor))
+  
+  warped <- copy(bout)
+  
+  for (col in signal_cols) {
+    
+    signal <- bout[[col]]
+    
+    warped_segment <- approx(
+      x = seq_len(window_length),
+      y = signal[start:end],
+      xout = seq(1, window_length, length.out = new_length)
+    )$y
+    
+    # Replace original window with warped version
+    modified <- c(
+      signal[seq_len(start - 1)],
+      warped_segment,
+      signal[(end + 1):n]
+    )
+    
+    # Restore original bout length
+    warped[[col]] <- approx(
+      x = seq_along(modified),
+      y = modified,
+      xout = seq(1, length(modified), length.out = n)
+    )$y
+  }
+  
+  warped
+}
+
+warp_minority <- function(raw_data, metadata_cols, target_class,
+                                 target_count, Hz, window_setting = 1,
+                                 warp_range = c(0.8, 1.2),
+                                 window_range = c(0.2, 0.5)) {
+  
+  raw_data <- data.table::copy(as.data.table(raw_data))
+  
+  id_col <- "ID"
+  time_col <- "Time"
+  activity_col <- "Activity"
+  
+  signal_cols <- setdiff(
+    names(raw_data),
+    c(metadata_cols, activity_col, time_col)
+  )
+  
+  # Identify continuous bouts before filtering target behaviour
+  raw_data[, bout_id := cumsum(
+    Activity != shift(Activity, fill = first(Activity)) |
+      (Time - shift(Time, fill = first(Time))) > 1
+  ), by = ID]
+  
+  bouts <- split(
+    raw_data[Activity == target_class],
+    by = c(id_col, "bout_id")
+  )
+  
+  bouts <- Filter(function(x) nrow(x) >= 10, bouts)
+  
+  if (length(bouts) < 2) return(NULL)
+  
+  # Generate synthetic bouts
+  synthetic_bouts <- vector("list", target_count)
+  
+  for (i in seq_len(target_count)) {
+    
+    source <- bouts[[sample(seq_along(bouts), 1)]]
+    
+    synthetic <- window_warp_bout(
+      source,
+      signal_cols = signal_cols,
+      warp_range = warp_range,
+      window_range = window_range
+    )
+    
+    if (is.null(synthetic)) next
+    
+    # Give synthetic bout a unique ID
+    synthetic[, ID := paste0(
+      as.character(source[[id_col]][1]), "_WW_", i
+    )]
+    
+    # Restore original time intervals
+    synthetic[, Time := source[[time_col]]]
+    
+    synthetic_bouts[[i]] <- synthetic
+  }
+  
+  synthetic_raw <- rbindlist(
+    Filter(Negate(is.null), synthetic_bouts),
+    fill = TRUE
+  )
+  
+  if (nrow(synthetic_raw) == 0) return(NULL)
+  
+  # Generate features from synthetic raw signals
+  synth_features <- generate_features_master(
+    synthetic_raw,
+    sample_rate = Hz,
+    overlap_setting = 0,
+    window_setting = window_setting
+  )
+  
+  if (nrow(synth_features) == 0) return(NULL)
+  
+  synth_features <- synth_features %>% mutate(Activity == target_class)
+  synth_features <- synth_features %>% dplyr::slice_sample(n = min(target_count, nrow(.)))
+  
+  synth_features
+}
+
   
 # main wrapper ------------------------------------------------------------
 boost_training_data <- function(raw_data, metadata_cols, target_class, target_count, method, Hz, window_setting = 1){
@@ -294,8 +433,9 @@ boost_training_data <- function(raw_data, metadata_cols, target_class, target_co
     have <- feature_data %>% dplyr::filter(Activity == target_class) %>% nrow()
     n_needed <- target_count - have
     
-    synth_features <- rotation_minority(raw_data, target_class, n_needed, Hz, window_setting,
+    synth <- rotation_minority(raw_data, target_class, n_needed, Hz, window_setting,
                                         max_angle = 5) # how much it can rotate by... have made this conservative
+    synth_features <- synth$synth_features
     boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
     
   } else if (method =="SMOTE"){
@@ -309,7 +449,44 @@ boost_training_data <- function(raw_data, metadata_cols, target_class, target_co
                                        metadata_cols, target_class, target_n = target_count,
                                        k = 5)
       boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
-  } 
+      
+  } else if (method == "Warp") {
+    
+    have <- feature_data %>% dplyr::filter(Activity == target_class) %>% nrow()
+    n_needed <- target_count - have
+    
+    synth_features <- warp_minority(
+      raw_data,
+      metadata_cols, target_class, target_count = n_needed, Hz, window_setting,
+      warp_range = c(0.8, 1.2)
+    )
+
+    boosted_data <- rbindlist(list(feature_data, synth_features),use.names = TRUE, fill = TRUE)
+  
+  } else if (method == "RotateWarp"){
+    # the first of the combination methods
+    have <- feature_data %>% dplyr::filter(Activity == target_class) %>% nrow()
+    n_needed <- target_count - have
+    
+    # rotate
+    synth <- rotation_minority(raw_data, target_class, n_needed, Hz, window_setting,
+                               max_angle = 5) # how much it can rotate by... have made this conservative
+    synth_raw <- synth$synth_raw
+    
+    if (is.null(synth_raw) || nrow(synth_raw) < 50) {
+      synth_features <- NULL
+    } else {
+      # warp
+      synth_features <- warp_minority(
+        raw_data = synth_raw,
+        metadata_cols, target_class, target_count = n_needed, Hz, window_setting,
+        warp_range = c(0.8, 1.2)
+      )
+    }
+    
+    boosted_data <- rbindlist(list(feature_data, synth_features), use.names = TRUE, fill = TRUE)
+    
+  }
   
  if (method == "Scramble"){ # Control 2
   # oversample to bring to total count and then scramble the lables
