@@ -10,12 +10,12 @@ sample_rate <- 50
 impala_colours <- c(
   "Foraging_Headdown" = "firebrick3", 
   "Foraging_Headup" = "coral", 
-  "Locomotion_Fast" = "goldenrod2", 
-  "Grooming" = "sandybrown",
+  "Locomotion_Fast" = "sandybrown", 
   "Locomotion_Walk" = "cornflowerblue", 
   "Other" = "burlywood2",
   "Stationary_Other" = "rosybrown", 
-  "Stationary_Vigilance" = "lightpink"
+  "Stationary_Vigilance" = "lightpink", 
+  "Grooming" = "lavenderblush3"
 )
 colour_palette <- impala_colours
 
@@ -29,7 +29,7 @@ methods_colours <- c(
   "RandomNoise" = "darkcyan", 
   "Rotation" = "powderblue", 
   "SMOTE" = "plum", 
-  "Warp" = "rosybrown1", 
+  "Decomposition" = "rosybrown1", 
   "DTW" = "lavenderblush2"
 )
 
@@ -136,8 +136,7 @@ case_study_performance_plot <- ggplot(others, aes(x = factor(prop), y = mean_F1,
   labs(x = "Windows retained", y = "F1 score") +
   my_theme() +
   facet_wrap(~Behaviour)
-ggsave("Manuscript/Figures/Case_Study_Performance_Plot.png", case_study_performance_plot,
-       width = 10.8, height = 5.91)
+ggsave("Manuscript/Figures/Case_Study_Performance_Plot.png", case_study_performance_plot)
 
 minority_class <- "Locomotion_Walk"
 
@@ -203,17 +202,6 @@ SMOTE_data <- boost_training_data(
 )
 SMOTE_data <- SMOTE_data$boosted_data
 
-# Warp 
-Warp_data <- boost_training_data(
-  raw_data = subsampled_raw,
-  metadata_cols, 
-  target_class = minority_class, 
-  target_count = target_count,
-  method = "Warp",
-  Hz = 50
-)
-Warp_data <- Warp_data$boosted_data
-
 # check
 all_data %>% dplyr::count(Activity)
 subsampled_data %>% dplyr::count(Activity)
@@ -221,7 +209,6 @@ overlap_data %>% dplyr::count(Activity)
 noise_data  %>% dplyr::count(Activity)
 rotation_data  %>% dplyr::count(Activity)
 SMOTE_data  %>% dplyr::count(Activity)
-Warp_data %>% dplyr::count(Activity)
 
 # make a dictionary
 data_dict <- list("Original" = all_data,
@@ -229,12 +216,11 @@ data_dict <- list("Original" = all_data,
                   "Overlap90" = overlap_data,
                   "RandomNoise" = noise_data,
                   "Rotation" = rotation_data,
-                  "SMOTE" = SMOTE_data,
-                  "Warp" = Warp_data
+                  "SMOTE" = SMOTE_data
                   )
 
 # Build models from each of them ------------------------------------------
-for (method in c("Original", "Nothing", "Overlap90" , "RandomNoise", "Rotation", "SMOTE", 'Warp')){ 
+for (method in c("Original", "Nothing", "Overlap90" , "RandomNoise", "Rotation", "SMOTE")){ 
   print(method)
   
   # extract
@@ -263,7 +249,7 @@ predictions <- lapply(prediction_files, function(x){
 predictions <- bind_rows(predictions)
 
 # Behavioural budget ------------------------------------------------------
-predictions$method <- factor(predictions$method, levels = c("Original", "Nothing", "Overlap90", "RandomNoise", "Rotation", "SMOTE", "Warp"))
+predictions$method <- factor(predictions$method, levels = c("Original", "Nothing", "Overlap90", "RandomNoise", "Rotation", "SMOTE"))
 
 # make the plots averaged over days and IDs
 budget <- predictions %>%
@@ -286,8 +272,7 @@ combined_budget_plot <- ggplot(budget, aes(x = tod, y = prop, fill = predicted_c
   labs(x = "Hour of day", y = "Mean proportion", fill = "Activity") +
   my_theme() +
   facet_wrap(~method)
-ggsave("Manuscript/Figures/Combined_budget_plot.png", combined_budget_plot,
-       width = 10.8, height = 5.91)
+ggsave("Manuscript/Figures/Combined_budget_plot.png", combined_budget_plot)
 
 # compare the conditions
 walking_budget <- budget %>% dplyr::filter(predicted_classes == minority_class)

@@ -59,8 +59,13 @@ compute_metrics <- function(predicted_classes, ground_truth_labels, type = c("mu
       roc <- as.numeric(pROC::auc(pROC::roc(response = is_pos, predictor = scores,
                                             levels = c(FALSE, TRUE), direction = "<",
                                             quiet = TRUE)))
-      pr  <- PRROC::pr.curve(scores.class0 = scores[is_pos],
-                             scores.class1 = scores[!is_pos])$auc.integral
+      pr  <- if (requireNamespace("PRROC", quietly = TRUE)) {
+        PRROC::pr.curve(scores.class0 = scores[is_pos],
+                        scores.class1 = scores[!is_pos])$auc.integral
+      } else { # fallback: average precision (step-wise PR area), close to PRROC's integral
+        o <- order(scores, decreasing = TRUE); tp <- cumsum(is_pos[o])
+        sum((tp / seq_along(o))[is_pos[o]]) / sum(is_pos)
+      }
       c(roc = roc, pr = pr)
     }
     

@@ -13,7 +13,7 @@ design_build_RF <- function(data, weighted = FALSE, metadata_cols, hyperparamete
   
   # choose the hyperparmaters
   # NOTE!!! I have removed the optimisation loop from this analyssi 
-  if (hyperparameters == "default"){
+  if (identical(hyperparameters, "default")){
     n_train <- nrow(training_data)
     p <- length(clean_cols)
     
@@ -53,7 +53,7 @@ design_build_RF <- function(data, weighted = FALSE, metadata_cols, hyperparamete
     class_freq <- table(training_data$Activity)
     class_weights <- 1 / class_freq
     class_weights <- class_weights / sum(class_weights)
-    weight <- class_weights[training_data$Activity]
+    weight <- as.numeric(class_weights[as.character(training_data$Activity)])
 
     RF_model <- ranger(
       dependent.variable.name = "Activity",
@@ -61,14 +61,19 @@ design_build_RF <- function(data, weighted = FALSE, metadata_cols, hyperparamete
       num.trees = best_number_trees,
       mtry = best_mtry,
       max.depth = best_max_depth,
+      min.node.size = max(5, ceiling(0.01 * nrow(training_data))), # FIX: same as the unweighted model (was missing, so Weighted also differed in tree size)
       classification = TRUE,
       case.weights = weight,
       probability = TRUE
     )
   }
   
+  # NEW: how many rows of each class actually reached the model (after na.omit), so dropped
+  # synthetic rows show up in the results
   return(list(RF_model = RF_model,
-              hyperparameters = hyperparameters))   
+              hyperparameters = hyperparameters,
+              class_counts = table(training_data$Activity),
+              n_features = length(clean_cols)))   
 }
 
 # remove redundant and NA columns

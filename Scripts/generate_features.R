@@ -1,28 +1,18 @@
 # Generate Features -------------------------------------------------------
 
 generate_features_master <- function(data, sample_rate, overlap_setting, window_setting){
+  #' FIX: segments now come from add_segments() (helpers.R): plain-second time steps, a new
+  #' segment on any backwards jump, and on a change of the .seg block marker set by
+  #' subset_target_data. Segments are split once with split() instead of filtering the whole
+  #' table for every segment (that loop was very slow once subsets had thousands of segments).
   
-  data <- as.data.table(data)
-  data <- copy(data)[, row_id := .I]
-  data <- data[order(ID, Time)]
+  data <- add_segments(data)
+  if (nrow(data) == 0) return(data.table())
   
   available_axes <- c("X", "Y", "Z")
-  feats <- list()
+  chunks <- split(data, by = "segment", keep.by = TRUE)
   
-  # Split into continuous recording segments within each ID
-  data[, segment := cumsum(
-    is.na(shift(Time)) | (Time - shift(Time)) > 1
-  ), by = ID]
-  
-  # Process each continuous segment
-  segments <- unique(data[, .(ID, segment)])
-  
-  for (i in seq_len(nrow(segments))) {
-    
-    chunk <- data[
-      ID == segments$ID[i] & segment == segments$segment[i]
-    ]
-    
+  feats <- lapply(chunks, function(chunk) {
     res <- process_features_per_chunk(
       chunk,
       features_type = c("timeseries", "statistical"),
@@ -31,11 +21,12 @@ generate_features_master <- function(data, sample_rate, overlap_setting, window_
       overlap_percent = overlap_setting,
       available_axes = available_axes
     )
-    
-    feats[[i]] <- res
-  }
+    if (nrow(res) > 0) res[, win_id := paste0(win_id, "_s", chunk$segment[1])] # unique window ids
+    res
+  })
   return(rbindlist(feats, fill = TRUE))
 }
+
 
 # Function to process data for each ID
 # had claude rewrite my old code for speed and DAMN. Although it got rid of a LOT of the features

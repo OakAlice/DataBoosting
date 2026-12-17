@@ -3,8 +3,10 @@
 # Which augmentation methods best recover original classification
 # performance at different retained-data proportions and class prevalences?
 
+# FIX: Warp was missing here, so its rows became NA when method was made a factor
 boost_methods <- c(
   "Baseline",
+  "BaselineWeighted",
   "Nothing",
   "Weighted",
   "Oversample",
@@ -14,7 +16,8 @@ boost_methods <- c(
   "Rotation",
   "SMOTE",
   "Warp",
-  "RotateWarp"
+  "Oracle",     # positive control, only present if it was run
+  "LabelNoise"  # negative control, only present if it was run
   )
 
 pd = position_dodge(width = 0.5)
@@ -27,16 +30,48 @@ files <- list.files(
 )
 files <- files[grepl("Trials|Baseline_performance\\.csv$", files)]
 
-results <- rbindlist(lapply(files, fread), fill = TRUE) %>%
-  as_tibble() %>%
-  filter(method == "Baseline" | Activity == Behaviour) %>% # just the targets
-  select(method, Species, Behaviour, train_prev, F1, Precision, Recall, Norm_AUC_PR, prop, fold, replicate) %>% # keeping it simple for now
+all_rows <- rbindlist(lapply(files, fread), fill = TRUE) %>%
+  as_tibble()
+if (!"status" %in% names(all_rows)) all_rows$status <- "ok" # results from the old scripts
+# NEW: a fold with no test windows of the target gives F1 = 0 for EVERY method (compute_metrics
+# turns NA into 0), which shows up as fake ties. Mark those cells as not testable.
+if ("n_target_test" %in% names(all_rows)) {
+  all_rows <- all_rows %>%
+    mutate(status = if_else(!is.na(n_target_test) & n_target_test == 0, "target_absent_from_test", status),
+           F1 = if_else(status == "target_absent_from_test", NA_real_, F1))
+}
+
+# NEW: skipped runs are now saved as rows with F1 = NA and a status. Count them per method and
+# cut, because a method that skips more often is averaged over an easier set of cases.
+skipped_summary <- all_rows %>%
+  filter(!method %in% c("Baseline", "BaselineWeighted"), Activity == Behaviour) %>%
+  count(method, prop, status) %>%
+  pivot_wider(names_from = status, values_from = n, values_fill = 0)
+print(skipped_summary, n = Inf)
+
+results <- all_rows %>%
+  filter(method %in% c("Baseline", "BaselineWeighted") | Activity == Behaviour) %>% # just the targets
+  select(method, Species, Behaviour, train_prev, F1, prop, fold, replicate, status) %>%
   filter(!replicate %in% c(2, 3, 4, 5)) %>%
   select(-replicate)
 
-
-results <- results %>% dplyr::filter(Species %in% c("Clemente_Impala", "Galea_Cat", "Gaschk_Quoll", "Kimber_Dingo", "Sparkes_Koala"))
-
+# NEW: only compare cells where EVERY method ran, otherwise methods are averaged over
+# different sets of species x behaviour x cut x fold. Set to FALSE to keep all rows.
+complete_cells_only <- TRUE
+if (complete_cells_only) {
+  trial_methods <- setdiff(intersect(boost_methods, unique(results$method)), c("Baseline", "BaselineWeighted"))
+  ok_cells <- results %>%
+    filter(method %in% trial_methods) %>%
+    group_by(Species, Behaviour, prop, fold) %>%
+    summarise(all_ok = all(!is.na(F1)) & n_distinct(method) == length(trial_methods), .groups = "drop") %>%
+    filter(all_ok) %>% select(-all_ok)
+  results <- bind_rows(
+    results %>% filter(method %in% c("Baseline", "BaselineWeighted")),
+    results %>% filter(!method %in% c("Baseline", "BaselineWeighted")) %>%
+      semi_join(ok_cells, by = c("Species", "Behaviour", "prop", "fold"))
+  )
+}
+results <- results %>% filter(!is.na(F1))
 
 prev_results <- results %>% 
   filter(method == "Baseline") 
@@ -63,11 +98,11 @@ ggsave("Manuscript/Figures/Prevalance_F1_plot.png", prev_plot)
 # original performance prior to subsampling
 baseline <- results %>%
   filter(method == "Baseline") %>%
-  select(Species, Behaviour, fold, baseline_F1 = F1, baseline_Precision = Precision, baseline_Recall = Recall, baseline_AUC_PR = Norm_AUC_PR)
+  select(Species, Behaviour, fold, baseline_F1 = F1)
 # Downsampled, but unaugmented performance
 nothing <- results %>%
   filter(method == "Nothing") %>%
-  select(Species, Behaviour, fold, prop, nothing_F1 = F1, nothing_Precision = Precision, nothing_Recall = Recall, nothing_AUC_PR = Norm_AUC_PR)
+  select(Species, Behaviour, fold, prop, nothing_F1 = F1)
 
 # COMBINE DATA ------------------------------------------------------------
 # Match each augmentation result to its original baseline and corresponding Nothing result
@@ -84,24 +119,16 @@ full <- results %>%
     relationship = "many-to-one"
   ) %>%
   mutate(
-    change_F1_baseline = F1 - baseline_F1, # recovery of original performance
-    change_F1_nothing = F1 - nothing_F1, # improvement attributable to augmentation
-    
-    change_precision_baseline = Precision - baseline_Precision,
-    change_precision_nothing = Precision - nothing_Precision, 
-    
-    change_recall_baseline = Recall - baseline_Recall, 
-    change_recall_nothing = Recall - nothing_Recall,
-    
-    change_PR_baseline = Norm_AUC_PR - baseline_AUC_PR,
-    change_PR_nothing = Norm_AUC_PR - nothing_AUC_PR,
+    change_baseline = F1 - baseline_F1, # recovery of original performance
+    change_nothing = F1 - nothing_F1, # improvement attributable to augmentation
     
     # Factors for analysis
     method = factor(method, levels = boost_methods),
-    prop = factor(prop, levels = sort(unique(prop))),
+    prop = factor(prop, levels = unique(c(sort(suppressWarnings(as.numeric(unique(prop[!prop %in% c("Baseline", "BaselineWeighted")])))), "Baseline", "BaselineWeighted"))),
     Behaviour = factor(Behaviour),
     species = factor(Species)
   ) 
+
 
 
 
@@ -113,20 +140,7 @@ nothing <- full %>%
     n = n(),
     mean_F1 = mean(F1, na.rm = TRUE),
     sd = sd(F1, na.rm = TRUE),
-    se_F1 = sd / sqrt(n),
-    
-    mean_Precision = mean(Precision, na.rm = TRUE),
-    sd = sd(Precision, na.rm = TRUE),
-    se_Precision = sd / sqrt(n),
-    
-    mean_Recall = mean(Recall, na.rm = TRUE),
-    sd = sd(Recall, na.rm = TRUE),
-    se_Recall = sd / sqrt(n),
-    
-    mean_PR = mean(Norm_AUC_PR, na.rm = TRUE),
-    sd = sd(Norm_AUC_PR, na.rm = TRUE),
-    se_PR = sd / sqrt(n),
-    
+    se = sd / sqrt(n),
     .groups = "drop"
   ) 
 
@@ -134,7 +148,7 @@ nothing_performance_plot <- ggplot(nothing,
        aes(x = prop, y = mean_F1)) +#, colour = Behaviour, group = Behaviour)) +
   geom_point(size = 3) +
   geom_errorbar(
-    aes(ymin = mean_F1 - 1.96 * se_F1, ymax = mean_F1 + 1.96 * se_F1),
+    aes(ymin = mean_F1 - 1.96 * se, ymax = mean_F1 + 1.96 * se),
     width = 0.1, linewidth = 1
   ) +
   geom_path(linewidth = 1) +
@@ -145,6 +159,7 @@ nothing_performance_plot <- ggplot(nothing,
   ) +
   my_theme() #+ 
   #facet_wrap(~species)
+
 ggsave("Manuscript/Figures/Nothing_Performance.png", nothing_performance_plot)
 
 
@@ -153,28 +168,25 @@ prelim_recovery <- full %>%
   group_by(species, method, prop) %>%
   summarise(
     n = n(),
-    across(
-      starts_with("change_"),
-      list(mean = ~ mean(.x, na.rm = TRUE),
-           sd   = ~ sd(.x, na.rm = TRUE),
-           se   = ~ sd(.x, na.rm = TRUE) / sqrt(sum(!is.na(.x)))),
-      .names = "{.col}_{.fn}"
-    ),
+    mean_change = mean(change_baseline, na.rm = TRUE),
+    sd = sd(change_baseline, na.rm = TRUE),
+    se = sd / sqrt(n),
     .groups = "drop"
   )
 
 recovery_plot_absolute <- ggplot(prelim_recovery, 
-  aes(x = prop, y = change_F1_baseline_mean, colour = method, group = method)) +
+  aes(x = prop, y = mean_change, colour = method, group = method)) +
   geom_hline(yintercept = 0, linetype = "dashed") + # baseline
+  # geom_line(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), position = pd, linewidth = 0.75) +
   geom_point(data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")), position = pd, size = 3) +
   geom_errorbar(
     data = ~ dplyr::filter(.x, !method %in% c("Nothing", "Baseline")),
-    aes(ymin = change_F1_baseline_mean - 1.96 * change_F1_baseline_se, ymax = change_F1_baseline_mean + 1.96 * change_F1_baseline_se),
+    aes(ymin = mean_change - 1.96 * se, ymax = mean_change + 1.96 * se),
     width = 0.1, linewidth = 1, position = pd
   ) +
   geom_point(
     data = ~ dplyr::filter(.x, method == "Nothing"),
-    aes(x = prop, y = change_F1_baseline_mean),
+    aes(x = prop, y = mean_change),
     inherit.aes = FALSE, shape = 8, colour = "black", size = 4, position = pd
   ) +
   scale_colour_manual(values = methods_colours) +
@@ -184,7 +196,9 @@ recovery_plot_absolute <- ggplot(prelim_recovery,
   ) +
   my_theme() + 
   facet_wrap(~species)
+
 ggsave("Manuscript/Figures/Recovery_Absolute.png", recovery_plot_absolute)
+
 
 # Recovery abbpunting for the baselines ------------------------------------
 means <- results |>
@@ -202,7 +216,7 @@ nothing <- means |>
   select(all_of(keys), prop, Nothing = F1)
 
 scored <- means |>
-  filter(method != "Baseline") |>
+  filter(!method %in% c("Baseline", "BaselineWeighted")) |>
   left_join(base, by = keys) |>
   left_join(nothing, by = c(keys, "prop")) |>
   mutate(gap = Baseline - Nothing,
@@ -242,7 +256,6 @@ ggsave("Manuscript/Figures/Recovery_Relative.png", recovery_plot_relative)
 # Jaime, pull that up -----------------------------------------------------
 # Reusing the code that Dave wrote with me last time
 df <- scored %>%
-  # dplyr::filter(prop %in% c(10, 100, 1000)) %>%
   dplyr::filter(method != "Baseline", !is.na(score)) %>%
   mutate(method = relevel(factor(method), ref = "Nothing"),
          prop = factor(prop),
@@ -283,45 +296,4 @@ overall_plot <- ggplot(group_preds,
 
 overall_plot
 ggsave("Manuscript/Figures/Overall_Effects.png", overall_plot)
-
-
-
-# Rankings ----------------------------------------------------------------
-# Rank each behaviour by which was the best method and then see if any of them come out on top
-rankings <- full %>%
-  group_by(Species, Behaviour, prop, method) %>%
-  summarise(change = mean(change_F1_nothing, na.rm = TRUE), .groups = "drop") %>%
-  filter(!is.na(change)) %>%
-  group_by(Species, Behaviour, prop) %>%
-  filter(n_distinct(change) > 1) %>%   # drop cases where all methods tie
-  mutate(rank = min_rank(desc(change))) %>%
-  ungroup()
-
-overall <- rankings %>%
-  group_by(method) %>%
-  summarise(mean_rank   = mean(rank),
-            median_rank = median(rank),
-            prop_best   = mean(rank == 1),
-            worst_rank  = max(rank),
-            n_cases     = n()) %>%
-  arrange(mean_rank)
-
-ranking_plot <- rankings %>%
-  dplyr::count(method, rank) %>%
-  group_by(method) %>%
-  mutate(share = n / sum(n)) %>%
-  ungroup() %>%
-  mutate(method = factor(method, levels = rev(as.character(overall$method)))) %>%
-  ggplot(aes(x = factor(rank), y = method, fill = share)) +
-  geom_tile(colour = "white") +
-  geom_text(aes(label = scales::percent(share, accuracy = 1),
-                colour = share > 0.5 * max(share)),
-            size = 3, show.legend = FALSE) +
-  scale_fill_viridis_c(labels = scales::percent) +
-  scale_colour_manual(values = c("FALSE" = "white", "TRUE" = "black")) +
-  labs(x = "Rank (1 = best)", y = NULL, fill = "Share of cases") +
-  my_theme() +
-  theme(panel.grid = element_blank())
-ggsave("Manuscript/Figures/Rankings.png", ranking_plot)
-
 

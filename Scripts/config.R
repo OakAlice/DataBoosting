@@ -57,8 +57,12 @@ methods_colours <- c(
   "RandomNoise" = "darkcyan", 
   "Rotation" = "powderblue", 
   "SMOTE" = "plum", 
-  "Warp" = "rosybrown1", 
-  "RotateWarp" = "lavenderblush2"
+  "Warp" = "slateblue2",              # FIX: Warp had no colour
+  "BaselineWeighted" = "grey50",      # NEW: weighted baseline (compare with Weighted)
+  "Oracle" = "black",                 # NEW: positive control (real held-back windows)
+  "LabelNoise" = "deeppink3",         # NEW: negative control (other classes relabelled)
+  "Decomposition" = "rosybrown1", 
+  "DTW" = "lavenderblush2"
   )
 
 # Functions -----------------------------------------------------------------
@@ -84,8 +88,7 @@ boost_methods <- c("Nothing",
                    "RandomNoise",
                    "Rotation",
                    "SMOTE",
-                   "Warp",
-                   "RotateWarp" # Combo method
+                   "Warp"
 )
 
 all_species <- c("Clemente_Impala", "Dickinson_Goat", "Dickinson_Ibex", "Dunford_Cat", "Galea_Cat", "Gaschk_Quoll", "HarveyCaroll_Pangolin", "Kimber_Dingo", "Ladds_Seal", "Marcato_Dog", "Mauny_Goat", "Smit_Cat", "Sparkes_Koala", "Unused", "Vehkaoja_Dog", "Yu_Duck")
@@ -95,4 +98,6 @@ available_axes <- c("X", "Y", "Z")
 metadata_cols <- c("Activity", "ID", "Time", "win_id")
 target_col <- "Activity"
 type <- "multiclass"
-cut_conditions <- c(1, 10, 100, 1000, 2000)
+cut_conditions <- c(1, 10, 100, 1000, 2000) # target-class WINDOWS retained (was rounded clock seconds)
+# NEW: diagnostic controls; add to boost_methods to check the evaluation can see a difference
+control_methods <- c("Oracle", "LabelNoise")
