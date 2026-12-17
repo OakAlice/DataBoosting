@@ -472,7 +472,7 @@ boost_training_data <- function(raw_data, metadata_cols, target_class, target_co
     synth <- rotation_minority(raw_data, target_class, n_needed, Hz, window_setting,
                                max_angle = 5) # how much it can rotate by... have made this conservative
     synth_raw <- synth$synth_raw
-    
+     
     if (is.null(synth_raw) || nrow(synth_raw) < 50) {
       synth_features <- NULL
     } else {
